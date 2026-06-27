@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { createDesktopWorkspaceSnapshot } from "../electron/desktopWorkspace.ts";
+import { createDesktopWorkspaceSnapshot, updateDesktopModelProvider } from "../electron/desktopWorkspace.ts";
 
 const dbDir = await mkdtemp(join(tmpdir(), "boss-agent-desktop-workspace-"));
 
@@ -23,6 +23,38 @@ try {
     "Default employee display names should not use an Agent suffix."
   );
   assert(firstSnapshot.taskRuns.length === 0, "Fresh desktop task-run database should start empty.");
+  assert(
+    firstSnapshot.modelProviders.every((provider) => typeof provider.credentialAvailable === "boolean"),
+    "Desktop workspace should expose provider credential availability without exposing values."
+  );
+
+  const updatedProviderSnapshot = updateDesktopModelProvider({
+    dbDir,
+    projectRoot: process.cwd(),
+    now: () => "2026-06-27T12:00:00.500Z",
+    provider: {
+      providerId: "openai",
+      displayName: "OpenAI",
+      enabled: true,
+      baseUrl: "http://127.0.0.1:9999/v1",
+      defaultModel: "desktop-config-smoke",
+      apiKeyEnvName: "DESKTOP_PROVIDER_CONFIG_KEY"
+    }
+  });
+  const updatedOpenAIProvider = updatedProviderSnapshot.modelProviders.find((provider) => provider.providerId === "openai");
+  assert(updatedOpenAIProvider?.enabled, "Desktop provider update should enable the selected provider.");
+  assert(
+    updatedOpenAIProvider.baseUrl === "http://127.0.0.1:9999/v1",
+    "Desktop provider update should persist the base URL."
+  );
+  assert(
+    updatedOpenAIProvider.apiKeyRef === "env://DESKTOP_PROVIDER_CONFIG_KEY",
+    "Desktop provider update should persist only an env credential reference."
+  );
+  assert(
+    !JSON.stringify(updatedOpenAIProvider).includes("sk-"),
+    "Desktop provider snapshot should not include raw API key values."
+  );
 
   const taskDb = new DatabaseSync(firstSnapshot.taskRunDbPath);
   taskDb

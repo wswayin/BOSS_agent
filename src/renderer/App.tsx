@@ -17,7 +17,7 @@ import {
   UsersRound,
   X
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   copy,
   createWorkspaceData,
@@ -237,6 +237,45 @@ export function App() {
     setEvents((current) => [localEvent, ...current]);
   }
 
+  async function saveProviderConfig(provider: ProviderConfigInput) {
+    const providerEvent = createRuntimeEvent(
+      "provider.config.updated",
+      {
+        en: `${provider.displayName ?? provider.providerId} saved with env key reference ${provider.apiKeyEnvName || "unset"}.`,
+        zh: `${provider.displayName ?? provider.providerId} 已保存，密钥环境变量为 ${provider.apiKeyEnvName || "未设置"}。`
+      },
+      "success"
+    );
+
+    if (!window.bossDesktop?.updateModelProvider) {
+      setEvents((current) => [providerEvent, ...current]);
+      return;
+    }
+
+    setIsTaskActionRunning(true);
+    try {
+      const snapshot = await window.bossDesktop.updateModelProvider(provider);
+      applyWorkspaceSnapshot(snapshot, [providerEvent]);
+      setActivePanel("provider");
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      setWorkspaceError(message);
+      setEvents((current) => [
+        createRuntimeEvent(
+          "desktop.persistence.failed",
+          {
+            en: message,
+            zh: message
+          },
+          "danger"
+        ),
+        ...current
+      ]);
+    } finally {
+      setIsTaskActionRunning(false);
+    }
+  }
+
   return (
     <div className="app-shell">
       <aside className="sidebar" aria-label={t.organization}>
@@ -430,7 +469,14 @@ export function App() {
         )}
         {activePanel === "artifacts" && <ArtifactsPanel locale={locale} artifacts={workspaceData.artifacts} />}
         {activePanel === "provider" && (
-          <ProviderPanel locale={locale} snapshot={workspaceSnapshot} error={workspaceError} />
+          <ProviderPanel
+            locale={locale}
+            snapshot={workspaceSnapshot}
+            error={workspaceError}
+            disabled={isTaskActionRunning}
+            canPersist={Boolean(window.bossDesktop?.updateModelProvider)}
+            onSave={saveProviderConfig}
+          />
         )}
       </aside>
 
@@ -466,6 +512,17 @@ function taskRunStatus(status: string | undefined): StageState {
     return "failed";
   }
   return "awaiting_approval";
+}
+
+type ProviderSetting = WorkspaceSnapshot["modelProviders"][number];
+
+interface ProviderConfigInput {
+  providerId: string;
+  displayName?: string;
+  enabled: boolean;
+  baseUrl?: string;
+  defaultModel?: string;
+  apiKeyEnvName?: string;
 }
 
 function AgentButton({
@@ -601,14 +658,24 @@ function ArtifactsPanel({ artifacts, locale }: { artifacts: ReturnType<typeof cr
 function ProviderPanel({
   locale,
   snapshot,
-  error
+  error,
+  disabled,
+  canPersist,
+  onSave
 }: {
   locale: Locale;
   snapshot?: WorkspaceSnapshot;
   error?: string;
+  disabled: boolean;
+  canPersist: boolean;
+  onSave: (provider: ProviderConfigInput) => void;
 }) {
   const t = copy[locale];
   const enabledProviders = snapshot?.modelProviders.filter((provider) => provider.enabled).length ?? 0;
+  const [selectedProviderId, setSelectedProviderId] = useState(() => snapshot?.modelProviders[0]?.providerId ?? "openai");
+  const selectedProvider =
+    snapshot?.modelProviders.find((provider) => provider.providerId === selectedProviderId) ?? snapshot?.modelProviders[0];
+  const [draft, setDraft] = useState<ProviderConfigInput>(() => providerDraft(selectedProvider));
   const providerSummary = snapshot
     ? locale === "zh"
       ? `${snapshot.modelProviders.length} 个 provider，${enabledProviders} 个已启用`
@@ -621,6 +688,41 @@ function ProviderPanel({
         ? `Registry: ${snapshot.registryDbPath}`
         : `Registry: ${snapshot.registryDbPath}`
       : t.providerDetail;
+  const liveExecutionText = snapshot?.liveProviderExecutionEnabled
+    ? "Live provider execution on"
+    : "Live provider execution off";
+  const selectedReady = Boolean(
+    selectedProvider?.enabled &&
+      selectedProvider.defaultModel &&
+      selectedProvider.credentialEnvName &&
+      selectedProvider.credentialAvailable
+  );
+
+  useEffect(() => {
+    if (!snapshot?.modelProviders.length) {
+      return;
+    }
+
+    if (!snapshot.modelProviders.some((provider) => provider.providerId === selectedProviderId)) {
+      setSelectedProviderId(snapshot.modelProviders[0].providerId);
+    }
+  }, [selectedProviderId, snapshot]);
+
+  useEffect(() => {
+    setDraft(providerDraft(selectedProvider));
+  }, [selectedProvider]);
+
+  function submitProvider(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    onSave({
+      ...draft,
+      providerId: draft.providerId.trim(),
+      displayName: draft.displayName?.trim(),
+      baseUrl: draft.baseUrl?.trim(),
+      defaultModel: draft.defaultModel?.trim(),
+      apiKeyEnvName: draft.apiKeyEnvName?.trim()
+    });
+  }
 
   return (
     <section className="panel-body">
@@ -636,6 +738,95 @@ function ProviderPanel({
         <strong>{providerSummary}</strong>
         <p>{providerDetail}</p>
       </div>
+      {snapshot && (
+        <>
+          <div className="provider-status-grid">
+            <div>
+              <span>Execution</span>
+              <strong>{liveExecutionText}</strong>
+            </div>
+            <div>
+              <span>Selected</span>
+              <strong>{selectedProvider?.displayName ?? selectedProviderId}</strong>
+            </div>
+          </div>
+
+          <div className="provider-list" aria-label="Provider list">
+            {snapshot.modelProviders.map((provider) => (
+              <button
+                key={provider.providerId}
+                type="button"
+                className={provider.providerId === selectedProvider?.providerId ? "provider-option selected" : "provider-option"}
+                onClick={() => setSelectedProviderId(provider.providerId)}
+                data-testid={`provider-option-${provider.providerId}`}
+              >
+                <span>
+                  <strong>{provider.displayName}</strong>
+                  <em>{provider.defaultModel ?? "No model"}</em>
+                </span>
+                <ProviderStatusPill provider={provider} />
+              </button>
+            ))}
+          </div>
+
+          <form className="provider-form" onSubmit={submitProvider}>
+            <label className="provider-toggle">
+              <input
+                type="checkbox"
+                checked={draft.enabled}
+                onChange={(event) => setDraft((current) => ({ ...current, enabled: event.target.checked }))}
+                data-testid="provider-enabled"
+              />
+              <span>Enable this provider</span>
+            </label>
+
+            <label className="provider-field">
+              <span>Base URL</span>
+              <input
+                value={draft.baseUrl ?? ""}
+                onChange={(event) => setDraft((current) => ({ ...current, baseUrl: event.target.value }))}
+                data-testid="provider-base-url"
+                placeholder="https://api.openai.com/v1"
+              />
+            </label>
+
+            <label className="provider-field">
+              <span>Default model</span>
+              <input
+                value={draft.defaultModel ?? ""}
+                onChange={(event) => setDraft((current) => ({ ...current, defaultModel: event.target.value }))}
+                data-testid="provider-model"
+                placeholder="gpt-4.1"
+              />
+            </label>
+
+            <label className="provider-field">
+              <span>API key environment variable</span>
+              <input
+                value={draft.apiKeyEnvName ?? ""}
+                onChange={(event) => setDraft((current) => ({ ...current, apiKeyEnvName: event.target.value }))}
+                data-testid="provider-env-name"
+                placeholder="OPENAI_API_KEY"
+              />
+            </label>
+
+            <div className={selectedReady ? "provider-readiness ready" : "provider-readiness blocked"}>
+              <span>Run readiness</span>
+              <strong>{selectedReady ? "Ready" : "Needs enabled provider, model, and env var"}</strong>
+            </div>
+
+            <button
+              type="submit"
+              className="provider-save"
+              data-testid="save-provider"
+              disabled={disabled || !canPersist || !draft.providerId.trim()}
+            >
+              <Check size={15} aria-hidden="true" />
+              <span>Save provider</span>
+            </button>
+          </form>
+        </>
+      )}
       <div className="provider-metrics">
         <div>
           <span>{snapshot ? t.activeEmployees : t.mode}</span>
@@ -648,6 +839,24 @@ function ProviderPanel({
       </div>
     </section>
   );
+}
+
+function ProviderStatusPill({ provider }: { provider: ProviderSetting }) {
+  const ready = Boolean(provider.enabled && provider.credentialAvailable && provider.defaultModel);
+  const label = ready ? "Ready" : provider.enabled ? "Missing env" : "Off";
+
+  return <span className={ready ? "provider-pill ready" : provider.enabled ? "provider-pill warning" : "provider-pill"}>{label}</span>;
+}
+
+function providerDraft(provider: ProviderSetting | undefined): ProviderConfigInput {
+  return {
+    providerId: provider?.providerId ?? "",
+    displayName: provider?.displayName,
+    enabled: Boolean(provider?.enabled),
+    baseUrl: provider?.baseUrl,
+    defaultModel: provider?.defaultModel,
+    apiKeyEnvName: provider?.credentialEnvName ?? provider?.apiKeyEnvName
+  };
 }
 
 function EventStream({ events, locale }: { events: RuntimeEvent[]; locale: Locale }) {

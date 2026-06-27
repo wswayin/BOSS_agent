@@ -2,7 +2,7 @@ import { app, BrowserWindow, ipcMain, shell } from "electron";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { resolveDesktopTaskApproval, startDesktopTaskRun } from "./desktopTaskRuntime.js";
-import { createDesktopWorkspaceSnapshot } from "./desktopWorkspace.js";
+import { createDesktopWorkspaceSnapshot, updateDesktopModelProvider } from "./desktopWorkspace.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rendererDevUrl = "http://127.0.0.1:5173";
@@ -53,6 +53,33 @@ ipcMain.handle("workspace:get-snapshot", () =>
     dbDir: path.join(app.getPath("userData"), "data"),
     projectRoot: app.isPackaged ? path.join(process.resourcesPath, "app") : process.cwd()
   })
+);
+
+ipcMain.handle(
+  "workspace:update-model-provider",
+  (
+    _event,
+    input: {
+      providerId?: string;
+      displayName?: string;
+      enabled?: boolean;
+      baseUrl?: string;
+      defaultModel?: string;
+      apiKeyEnvName?: string;
+    }
+  ) =>
+    updateDesktopModelProvider({
+      dbDir: path.join(app.getPath("userData"), "data"),
+      projectRoot: app.isPackaged ? path.join(process.resourcesPath, "app") : process.cwd(),
+      provider: {
+        providerId: input.providerId ?? "",
+        displayName: input.displayName,
+        enabled: Boolean(input.enabled),
+        baseUrl: input.baseUrl,
+        defaultModel: input.defaultModel,
+        apiKeyEnvName: input.apiKeyEnvName
+      }
+    })
 );
 
 ipcMain.handle("task-run:start", (_event, input: { goal?: string }) =>

@@ -31,6 +31,7 @@ npm.cmd run verify
 - Provider runtime factory for enabled registry providers with env-var credential checks
 - Electron + React desktop shell with English/Chinese UI switching
 - Desktop SQLite workspace snapshot for registry and task-run persistence
+- Desktop provider configuration UI for base URL, default model, enablement, and env-var key references
 - Desktop command submission and approval resume backed by deterministic orchestration plus SQLite
 - Optional desktop task execution through enabled model providers behind `BOSS_DESKTOP_USE_LIVE_PROVIDER=1`
 
@@ -66,7 +67,7 @@ npm.cmd run smoke:live-openai-compatible
 
 The command skips unless `BOSS_RUN_LIVE_PROVIDER_SMOKE=1`, `CUSTOM_OPENAI_BASE_URL`, `CUSTOM_OPENAI_MODEL`, and the configured key environment variable are set. Do not put real keys in chat or committed files.
 
-Desktop task runs use deterministic local scripts by default. To opt into provider-backed desktop execution, enable a provider in the registry database, set its configured API key environment variable, and run the desktop shell with:
+Desktop task runs use deterministic local scripts by default. The Provider panel can enable a provider and save its base URL, model, and API-key environment variable name. To opt into provider-backed desktop execution, set the configured API-key environment variable and run the desktop shell with:
 
 ```bash
 BOSS_DESKTOP_USE_LIVE_PROVIDER=1

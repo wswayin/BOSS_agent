@@ -102,7 +102,11 @@ export interface WorkspaceSnapshot {
     defaultModel?: string;
     apiKeyEnvName?: string;
     apiKeyRef?: string;
+    adapterKind?: "openai_compatible" | "claude_messages";
+    credentialEnvName?: string;
+    credentialAvailable?: boolean;
   }>;
+  liveProviderExecutionEnabled?: boolean;
   taskRuns: Array<{
     id: string;
     title: string;
@@ -209,6 +213,7 @@ export const copy = {
     },
     eventLabels: {
       "provider.smoke.skipped": "provider.smoke.skipped",
+      "provider.config.updated": "provider.config.updated",
       "plan.created": "plan.created",
       "approval.requested": "approval.requested",
       "approval.resolved": "approval.resolved",
@@ -279,6 +284,7 @@ export const copy = {
     },
     eventLabels: {
       "provider.smoke.skipped": "Provider smoke 已跳过",
+      "provider.config.updated": "Provider 配置已更新",
       "plan.created": "计划已创建",
       "approval.requested": "请求审批",
       "approval.resolved": "审批已完成",

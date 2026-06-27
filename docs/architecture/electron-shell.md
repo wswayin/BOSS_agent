@@ -11,6 +11,7 @@ It presents the operational workbench for the Boss:
 - staged task plan and timeline
 - approval review
 - provider summary
+- provider configuration for URL/model/env-var key reference
 - artifact list
 - runtime event stream
 - English and Chinese UI switching
@@ -23,6 +24,7 @@ In scope:
 - React + Vite renderer
 - app-level SQLite initialization for registry and task-run databases
 - read-only workspace snapshot IPC for employee profiles, provider settings, and task-run summaries
+- provider settings update IPC for enablement, base URL, default model, and env-var key reference
 - persisted command submission through deterministic `ceoPlanner`, `CEOOrchestrator`, fake model runners, in-memory tools, and `SQLiteTaskRunStore`
 - optional persisted command submission through enabled registry model providers when `BOSS_DESKTOP_USE_LIVE_PROVIDER=1`
 - persisted approval resume/reject through `CEOOrchestrator.resumeAfterApproval()`
@@ -32,7 +34,8 @@ In scope:
 
 Out of scope:
 
-- live provider selection UI persistence
+- storing raw API keys
+- in-app toggling of `BOSS_DESKTOP_USE_LIVE_PROVIDER`
 - executing real command approvals
 - Windows installer packaging
 - live provider-backed execution by default
@@ -53,6 +56,7 @@ Out of scope:
 - `docs/assets/electron-shell-electron-zh.png`
 - `docs/assets/electron-shell-electron-interaction.png`
 - `docs/assets/electron-shell-electron-mobile.png`
+- `docs/assets/electron-shell-electron-provider-config.png`
 
 ## Commands
 
@@ -89,6 +93,7 @@ The Electron smoke test:
 - switches to Chinese and verifies Chinese labels
 - submits a command and resolves an approval
 - switches to the provider panel
+- verifies provider configuration controls through a mock preload snapshot
 - checks mobile width has no horizontal overflow
 - writes screenshots to `docs/assets`
 

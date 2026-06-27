@@ -53,6 +53,20 @@ If the key is stored in a different variable, set `CUSTOM_OPENAI_API_KEY_ENV` to
 
 It never writes secrets and smoke tests do not print secret values.
 
+## Desktop Configuration UI
+
+The Electron Provider panel can update registry-backed provider settings through `workspace:update-model-provider`.
+
+The UI can save:
+
+- provider enablement
+- `baseUrl`
+- `defaultModel`
+- `apiKeyEnvName`
+- derived `apiKeyRef` in `env://...` form
+
+The UI does not accept raw API key values. The desktop workspace snapshot exposes only whether the configured environment variable is present.
+
 ## Live Smoke Command
 
 The live provider smoke command is opt-in and is not part of the deterministic `npm.cmd run verify` chain.
@@ -69,7 +83,10 @@ With the flag enabled, it requires `CUSTOM_OPENAI_BASE_URL`, `CUSTOM_OPENAI_MODE
 ## Current Files
 
 - `src/domain/registry.ts`
+- `electron/desktopWorkspace.ts`
+- `src/renderer/App.tsx`
 - `src/security/credentialResolver.ts`
 - `scripts/smoke-registry-persistence.ts`
+- `scripts/smoke-desktop-workspace.ts`
 - `scripts/smoke-live-openai-compatible.ts`
 - `.env.example`

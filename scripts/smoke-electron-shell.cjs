@@ -1,12 +1,16 @@
 const { app, BrowserWindow } = require("electron");
-const { mkdir, writeFile } = require("node:fs/promises");
-const { resolve } = require("node:path");
+const { mkdir, mkdtemp, rm, writeFile } = require("node:fs/promises");
+const { tmpdir } = require("node:os");
+const { join, resolve } = require("node:path");
 
 const root = process.cwd();
 const screenshotsDir = resolve(root, "docs/assets");
 const rendererPath = resolve(root, "dist/index.html");
 
 app.commandLine.appendSwitch("disable-gpu");
+app.on("window-all-closed", (event) => {
+  event.preventDefault();
+});
 
 main().catch((error) => {
   console.error(error);
@@ -17,6 +21,9 @@ main().catch((error) => {
 async function main() {
   await app.whenReady();
   await mkdir(screenshotsDir, { recursive: true });
+  const preloadDir = await mkdtemp(join(tmpdir(), "boss-agent-provider-preload-"));
+  const providerPreloadPath = resolve(preloadDir, "provider-preload.cjs");
+  await writeFile(providerPreloadPath, createProviderPreloadSource(), "utf8");
 
   const window = new BrowserWindow({
     width: 1440,
@@ -126,10 +133,85 @@ async function main() {
     assert(!mobile.overflowX, "Mobile renderer should not have horizontal overflow.");
     await capture(window, resolve(screenshotsDir, "electron-shell-electron-mobile.png"));
 
+    console.log("Electron shell smoke: checking provider configuration preload state.");
+    await verifyProviderConfigurationPanel(providerPreloadPath, rendererMessages);
+
     console.log("Electron shell smoke passed.");
   } finally {
     window.close();
+    await rm(preloadDir, { recursive: true, force: true });
     app.quit();
+  }
+}
+
+async function verifyProviderConfigurationPanel(preloadPath, rendererMessages) {
+  const providerWindow = new BrowserWindow({
+    width: 1240,
+    height: 860,
+    show: false,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      offscreen: true,
+      preload: preloadPath
+    }
+  });
+
+  providerWindow.webContents.on("console-message", (_event, level, message) => {
+    rendererMessages.push({ level, message });
+  });
+
+  try {
+    await withTimeout(providerWindow.loadFile(rendererPath), 10_000, "Provider preload renderer load timed out.");
+    await waitForPaint();
+    await withTimeout(
+      providerWindow.webContents.executeJavaScript(`
+        document.querySelector('[data-testid="panel-provider"]').click();
+      `),
+      5_000,
+      "Provider panel click timed out."
+    );
+    await waitForPaint();
+
+    const before = await readProviderState(providerWindow);
+    assert(before.saveButtonCount === 1, "Provider panel should render the save action when preload snapshot is available.");
+    assert(before.text.includes("OpenAI"), "Provider panel should render configured providers.");
+    assert(before.offPillCount >= 1, "Provider panel should show disabled provider status before save.");
+
+    await withTimeout(
+      providerWindow.webContents.executeJavaScript(`
+        (() => {
+          const checkbox = document.querySelector('[data-testid="provider-enabled"]');
+          const baseUrl = document.querySelector('[data-testid="provider-base-url"]');
+          const model = document.querySelector('[data-testid="provider-model"]');
+          const env = document.querySelector('[data-testid="provider-env-name"]');
+          const save = document.querySelector('[data-testid="save-provider"]');
+          const setInputValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+
+          if (!checkbox.checked) {
+            checkbox.click();
+          }
+          setInputValue.call(baseUrl, "http://127.0.0.1:9999/v1");
+          baseUrl.dispatchEvent(new Event("input", { bubbles: true }));
+          setInputValue.call(model, "desktop-ui-smoke-model");
+          model.dispatchEvent(new Event("input", { bubbles: true }));
+          setInputValue.call(env, "SMOKE_PROVIDER_KEY");
+          env.dispatchEvent(new Event("input", { bubbles: true }));
+          save.click();
+        })();
+      `),
+      5_000,
+      "Provider form update timed out."
+    );
+    await waitForPaint();
+
+    const after = await readProviderState(providerWindow);
+    assert(after.readyPillCount >= 1, "Provider panel should show ready status after mock save.");
+    assert(after.text.includes("provider.config.updated"), "Saving provider config should append a runtime event.");
+    assert(!after.overflowX, "Provider preload renderer should not have horizontal overflow.");
+    await capture(providerWindow, resolve(screenshotsDir, "electron-shell-electron-provider-config.png"));
+  } finally {
+    providerWindow.close();
   }
 }
 
@@ -156,6 +238,22 @@ async function readPageState(window) {
   );
 }
 
+async function readProviderState(window) {
+  return withTimeout(
+    window.webContents.executeJavaScript(`
+      ({
+        text: document.body.innerText,
+        saveButtonCount: document.querySelectorAll('[data-testid="save-provider"]').length,
+        readyPillCount: document.querySelectorAll('.provider-pill.ready').length,
+        offPillCount: Array.from(document.querySelectorAll('.provider-pill')).filter((node) => node.textContent?.trim().toLowerCase() === "off").length,
+        overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth
+      });
+    `),
+    5_000,
+    "Provider state read timed out."
+  );
+}
+
 async function capture(window, path) {
   const image = await withTimeout(
     window.webContents.capturePage(),
@@ -178,4 +276,92 @@ function assert(condition, message) {
   if (!condition) {
     throw new Error(message);
   }
+}
+
+function createProviderPreloadSource() {
+  return `
+    const { contextBridge } = require("electron");
+
+    let snapshot = {
+      registryDbPath: "mock/registry.sqlite",
+      taskRunDbPath: "mock/task-runs.sqlite",
+      liveProviderExecutionEnabled: false,
+      company: {
+        structure: "Boss -> CEO -> Product Manager / Developer / QA & Delivery / HR",
+        bossRoleId: "boss",
+        ceoRoleId: "ceo",
+        employeeRoleIds: ["product_manager", "developer", "qa_delivery", "hr"]
+      },
+      roleTemplates: [
+        {
+          id: "ceo",
+          displayName: "CEO",
+          category: "coordination",
+          mission: "Coordinate work.",
+          defaultCapabilities: { tools: [], mcpServers: [], skills: [], plugins: [] }
+        }
+      ],
+      employeeProfiles: [
+        { id: "ceo_default", roleTemplateId: "ceo", displayName: "CEO", status: "active", createdBy: "system" }
+      ],
+      runtimeSettings: {
+        defaultApprovalMode: "audit",
+        maxConcurrentWorkItems: 2,
+        maxModelTurns: 4,
+        maxToolCalls: 3,
+        maxRuntimeMs: 10000
+      },
+      modelProviders: [
+        {
+          providerId: "openai",
+          displayName: "OpenAI",
+          enabled: false,
+          baseUrl: "https://api.openai.com/v1",
+          defaultModel: "gpt-4.1",
+          apiKeyEnvName: "OPENAI_API_KEY",
+          apiKeyRef: "env://OPENAI_API_KEY",
+          adapterKind: "openai_compatible",
+          credentialEnvName: "OPENAI_API_KEY",
+          credentialAvailable: false
+        },
+        {
+          providerId: "anthropic",
+          displayName: "Claude",
+          enabled: false,
+          baseUrl: "https://api.anthropic.com",
+          defaultModel: "claude-sonnet-4-5",
+          apiKeyEnvName: "ANTHROPIC_API_KEY",
+          apiKeyRef: "env://ANTHROPIC_API_KEY",
+          adapterKind: "claude_messages",
+          credentialEnvName: "ANTHROPIC_API_KEY",
+          credentialAvailable: false
+        }
+      ],
+      taskRuns: []
+    };
+
+    contextBridge.exposeInMainWorld("bossDesktop", {
+      getRuntimeInfo: async () => ({ platform: "win32", appVersion: "0.1.0", packaged: false }),
+      getWorkspaceSnapshot: async () => snapshot,
+      updateModelProvider: async (input) => {
+        snapshot = {
+          ...snapshot,
+          modelProviders: snapshot.modelProviders.map((provider) =>
+            provider.providerId === input.providerId
+              ? {
+                  ...provider,
+                  ...input,
+                  apiKeyRef: input.apiKeyEnvName ? "env://" + input.apiKeyEnvName : undefined,
+                  credentialEnvName: input.apiKeyEnvName,
+                  credentialAvailable: input.apiKeyEnvName === "SMOKE_PROVIDER_KEY"
+                }
+              : provider
+          )
+        };
+        return snapshot;
+      },
+      startTaskRun: async () => snapshot,
+      resolveTaskApproval: async () => snapshot
+    });
+  `;
 }

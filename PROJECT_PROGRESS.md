@@ -1,11 +1,11 @@
 # BOSS Agent Project Progress
 
 ## Current Status
-Initialized the project repository with the V1 personnel architecture, AgentRun runtime harness, deterministic CEO planner, CEO orchestrator smoke path, approval resume, SQLite persistence, custom model provider configuration, OpenAI-compatible/Claude model adapters, fetch-based JSON transport, provider-backed model adapter selection, an opt-in custom live provider smoke command, a bilingual Electron + React desktop shell, a desktop SQLite workspace snapshot bridge, persisted desktop task-run start/approval resume, opt-in desktop provider-backed task execution, and a Git repository on `main`.
+Initialized the project repository with the V1 personnel architecture, AgentRun runtime harness, deterministic CEO planner, CEO orchestrator smoke path, approval resume, SQLite persistence, custom model provider configuration, OpenAI-compatible/Claude model adapters, fetch-based JSON transport, provider-backed model adapter selection, an opt-in custom live provider smoke command, a bilingual Electron + React desktop shell, a desktop SQLite workspace snapshot bridge, desktop provider configuration UI, persisted desktop task-run start/approval resume, opt-in desktop provider-backed task execution, and a Git repository on `main`.
 
-- Stage: personnel architecture, runtime harness, deterministic CEO planning, CEO orchestrator, permission policy, approval resume, SQLite persistence, provider configuration, model adapter runtime selection, opt-in live provider smoke, desktop shell, desktop workspace snapshot, role display-name cleanup, persisted desktop task-run lifecycle, opt-in desktop provider-backed execution, and Git repository setup
-- Overall completion: personnel architecture complete; AgentRunHarness smoke path complete; deterministic CEO planner smoke path complete; CEOOrchestrator smoke path complete; approval resume complete; task-run SQLite persistence complete; registry SQLite persistence complete; custom provider URL/key-reference configuration complete; OpenAI-compatible adapter smoke path complete; Claude adapter smoke path complete; fetch transport local smoke path complete; provider runtime factory complete; custom OpenAI-compatible live smoke command complete; Electron + React desktop shell complete; English/Chinese renderer toggle complete; desktop SQLite workspace snapshot complete; default role display-name cleanup complete; Employee Area UI copy complete; desktop command submission persistence complete; desktop approval resume persistence complete; opt-in desktop provider-backed execution complete; Git repository initialized
-- Last updated: 2026-06-27 22:32 +08:00
+- Stage: personnel architecture, runtime harness, deterministic CEO planning, CEO orchestrator, permission policy, approval resume, SQLite persistence, provider configuration, model adapter runtime selection, opt-in live provider smoke, desktop shell, desktop workspace snapshot, desktop provider configuration UI, role display-name cleanup, persisted desktop task-run lifecycle, opt-in desktop provider-backed execution, and Git repository setup
+- Overall completion: personnel architecture complete; AgentRunHarness smoke path complete; deterministic CEO planner smoke path complete; CEOOrchestrator smoke path complete; approval resume complete; task-run SQLite persistence complete; registry SQLite persistence complete; custom provider URL/key-reference configuration complete; OpenAI-compatible adapter smoke path complete; Claude adapter smoke path complete; fetch transport local smoke path complete; provider runtime factory complete; custom OpenAI-compatible live smoke command complete; Electron + React desktop shell complete; English/Chinese renderer toggle complete; desktop SQLite workspace snapshot complete; desktop provider configuration UI complete; default role display-name cleanup complete; Employee Area UI copy complete; desktop command submission persistence complete; desktop approval resume persistence complete; opt-in desktop provider-backed execution complete; Git repository initialized with an initial commit
+- Last updated: 2026-06-27 23:05 +08:00
 
 ## Product Decisions
 - V1 combines QA and Delivery into one `QA & Delivery` role.
@@ -40,8 +40,9 @@ Initialized the project repository with the V1 personnel architecture, AgentRun 
 - Desktop command submission now starts a deterministic persisted task run through `ceoPlanner`, `CEOOrchestrator`, fake model runners, in-memory tools, and `SQLiteTaskRunStore`.
 - Desktop approval buttons resume or reject the persisted task run through `CEOOrchestrator.resumeAfterApproval()`.
 - Desktop `command.request` approvals still do not execute real shell commands; the in-memory tool records the approved request only.
+- Desktop Provider panel can save provider enablement, base URL, default model, and API-key environment variable name through SQLite-backed IPC.
 - Desktop task execution uses deterministic scripted model runners by default; setting `BOSS_DESKTOP_USE_LIVE_PROVIDER=1` opts into enabled registry model providers through the provider runtime factory.
-- The Git repository is initialized on branch `main`; `.gitignore` excludes dependencies, build output, logs, and local env files while keeping `.env.example`.
+- The Git repository is initialized on branch `main` with initial commit `385a128`; `.gitignore` excludes dependencies, build output, logs, and local env files while keeping `.env.example`.
 
 ## Architecture Snapshot
 - Personnel source of truth:
@@ -78,10 +79,10 @@ Initialized the project repository with the V1 personnel architecture, AgentRun 
 - Desktop shell:
   - `electron/main.ts` creates the desktop BrowserWindow with preload isolation.
   - `electron/preload.ts` exposes a small runtime-info bridge.
-  - `electron/desktopWorkspace.ts` initializes app-level registry/task-run SQLite files and returns a read-only workspace snapshot.
+  - `electron/desktopWorkspace.ts` initializes app-level registry/task-run SQLite files, returns workspace snapshots, annotates provider credential availability, and saves model provider updates.
   - `electron/desktopTaskRuntime.ts` starts persisted deterministic task runs, optionally creates provider-backed model adapters when explicitly enabled, and resumes approvals through compiled desktop runtime modules.
-  - `electron/preload.ts` exposes runtime info, `getWorkspaceSnapshot()`, `startTaskRun()`, and `resolveTaskApproval()` through the preload bridge.
-  - `src/renderer/App.tsx` implements the workbench UI, persisted command submission/approval interactions, and persisted workspace snapshot loading with no-preload fallback.
+  - `electron/preload.ts` exposes runtime info, `getWorkspaceSnapshot()`, `updateModelProvider()`, `startTaskRun()`, and `resolveTaskApproval()` through the preload bridge.
+  - `src/renderer/App.tsx` implements the workbench UI, provider configuration controls, persisted command submission/approval interactions, and persisted workspace snapshot loading with no-preload fallback.
   - `src/renderer/data.ts` contains bilingual seeded UI/workbench data plus persisted snapshot mapping for the Employee Area, active task plan, approvals, artifacts, and task events.
   - `src/renderer/styles.css` defines the responsive desktop shell layout.
   - `docs/architecture/electron-shell.md` documents shell scope, commands, screenshots, and smoke coverage.
@@ -104,17 +105,18 @@ Initialized the project repository with the V1 personnel architecture, AgentRun 
   - `scripts/smoke-http-transport.ts` verifies `FetchJsonTransport` through a local HTTP server and OpenAI-compatible adapter.
   - `scripts/smoke-provider-runtime.ts` verifies registry provider selection, env credential checks, OpenAI-compatible/Claude adapter creation, disabled-provider handling, and missing-key safe errors.
   - `scripts/smoke-live-openai-compatible.ts` skips by default and can run a one-turn health check against a custom OpenAI-compatible endpoint when explicitly enabled.
-  - `scripts/smoke-desktop-workspace.ts` verifies app-level desktop SQLite initialization, no-`Agent` role display names, and task-run summary reads.
+  - `scripts/smoke-desktop-workspace.ts` verifies app-level desktop SQLite initialization, no-`Agent` role display names, provider configuration updates, and task-run summary reads.
   - `scripts/smoke-desktop-task-runtime.ts` verifies persisted desktop task-run start, approval pause, approval resume, and final SQLite reload state.
   - `scripts/smoke-electron-shell.cjs` verifies Electron renderer load, English/Chinese toggle, command submission, approval resolution, provider panel, screenshots, and mobile overflow.
 - Current runtime status:
-  - No app-level live provider selection UI or packaged desktop app has been implemented yet.
+  - Provider configuration UI exists, but no in-app toggle for `BOSS_DESKTOP_USE_LIVE_PROVIDER` or packaged desktop app has been implemented yet.
   - A fake model adapter and in-memory tools exist for local runtime and orchestrator smoke tests.
   - SQLite stores and provider adapters exist with mock/local smoke coverage.
   - Provider-backed model adapter selection exists and is covered by mock/local smoke tests.
   - Electron main initializes app-level SQLite registry/task-run files and the renderer reads a persisted snapshot for employee/provider/task-run summary state.
   - Electron command submission creates and persists a deterministic `CEOOrchestrator` task run.
   - Electron approval buttons resume/reject the persisted task run and refresh the renderer from SQLite.
+  - Electron Provider panel saves provider settings to SQLite and shows env-var credential availability without exposing raw key values.
   - Electron task execution uses deterministic fake model runners by default and can opt into enabled registry model providers with `BOSS_DESKTOP_USE_LIVE_PROVIDER=1`.
   - No secrets or API keys are stored in the repository.
 
@@ -190,17 +192,24 @@ Initialized the project repository with the V1 personnel architecture, AgentRun 
 - Removed a raw-looking custom provider key value from `.env.example` and replaced it with an empty placeholder.
 - Initialized this folder as a Git repository on branch `main`.
 - Updated `.gitignore` to exclude Electron and desktop-runtime build outputs.
+- Added `.gitattributes` to normalize text files to LF and keep image assets binary.
+- Created initial Git commit `385a128` (`Initial BOSS Agent project`).
+- Added desktop provider configuration IPC and preload bridge support.
+- Added Provider panel controls for enablement, base URL, default model, and API-key environment variable name.
+- Added provider runtime status display for adapter kind, credential env name, credential availability, and live execution flag.
+- Extended desktop workspace smoke coverage for provider update persistence.
+- Extended Electron shell smoke coverage and screenshot capture for Provider configuration UI.
 
 ## In Progress
 - Project architecture skeleton.
-- Next implementation area should be adding live provider selection/configuration UI, live CEO model planning behind the deterministic validation boundary, or richer persisted UI screens for task history, HR proposals, and artifact delivery.
+- Next implementation area should be adding a safe in-app live execution toggle/status flow, live CEO model planning behind the deterministic validation boundary, or richer persisted UI screens for task history, HR proposals, and artifact delivery.
 
 ## Next Steps
-- Add desktop UI controls for provider selection/configuration and live provider execution status.
+- Add a safe in-app live execution toggle/status flow for `BOSS_DESKTOP_USE_LIVE_PROVIDER`.
 - Add live CEO model planning behind the deterministic planner's validation boundary.
 - Add optional Windows Credential Manager integration; current credential resolver supports environment variables.
 - Add persisted UI screens for task history, organization chart, HR proposals, approval review, task timeline, and artifact delivery.
-- Prepare first Git commit and GitHub remote once repository scope is reviewed.
+- Add a GitHub remote and push `main` once the target repository URL is available.
 
 ## Handoff Notes
 - Start by reading this file, then inspect `config/default-agents.json` and `src/domain/personnel.ts`.
@@ -218,12 +227,14 @@ Initialized the project repository with the V1 personnel architecture, AgentRun 
 - `node:sqlite` is currently used to avoid dependencies; smoke scripts suppress its experimental warning with `--no-warnings`.
 - Registry persistence derives default active employees from role templates; HR-created employees must still come from approved proposals.
 - Users can configure custom model provider URLs and env var names; never ask for or record raw API keys in chat, SQLite, docs, or logs.
+- Desktop Provider panel accepts only env var names for credentials. Do not add raw-key input fields.
 - Use `CUSTOM_OPENAI_BASE_URL`, `CUSTOM_OPENAI_MODEL`, and `CUSTOM_OPENAI_API_KEY` or `CUSTOM_OPENAI_API_KEY_ENV` for custom live provider smoke tests.
 - Use fake providers or `MockJsonTransport` for deterministic runtime tests; do not require live API access in core smoke tests.
 - `FetchJsonTransport` exists for runtime use, but core `npm.cmd run verify` must remain safe and deterministic by using local/mock endpoints only.
 - `providerRuntime` is the model-provider selection boundary. Keep provider selection out of `AgentRunHarness` and `CEOOrchestrator`.
 - `scripts/smoke-live-openai-compatible.ts` is intentionally outside the default verify chain and skips unless `BOSS_RUN_LIVE_PROVIDER_SMOKE=1`.
 - Desktop provider-backed execution is intentionally opt-in through `BOSS_DESKTOP_USE_LIVE_PROVIDER=1`; default desktop task runs must remain deterministic and offline-safe.
+- Provider configuration UI can enable a provider, but live desktop execution still requires the external `BOSS_DESKTOP_USE_LIVE_PROVIDER=1` environment flag.
 - `electron/desktopWorkspace.ts` stores desktop SQLite files under `app.getPath("userData")/data` and syncs default seed role templates/system employees on startup.
 - `electron/desktopTaskRuntime.ts` dynamically imports compiled modules from `dist-desktop-runtime`; run `npm.cmd run build:desktop-runtime` or `npm.cmd run build` before exercising desktop task runtime outside Electron.
 - Default desktop task runs use deterministic fake model scripts: Product Manager/QA/HR complete with final text, Developer requests `command.request`, and approval records the command request without executing it.
@@ -231,6 +242,7 @@ Initialized the project repository with the V1 personnel architecture, AgentRun 
 - Keep renderer fallback data available for browser development and smoke tests that load `dist/index.html` without preload.
 - `scripts/smoke-electron-shell.cjs` is outside the default verify chain because it launches Electron and captures screenshots.
 - The repository is now a Git repository on `main`; do not commit `node_modules`, `dist`, `dist-electron`, `dist-desktop-runtime`, `.env`, or `.env.local`.
+- Initial commit exists: `385a128 Initial BOSS Agent project`.
 
 ## Commands & Verification
 Run the current repository verification:
@@ -298,5 +310,5 @@ npm.cmd run smoke:electron-shell
 - Task-run and registry data are persisted in smoke tests and initialized by the Electron desktop workspace snapshot. Renderer command submission and approval actions now mutate persisted task runs.
 - Approval resume can reload a paused task-run result from SQLite in smoke tests and through the desktop task runtime; richer restart UX and task selection are still future work.
 - CEO planning is deterministic and heuristic. Live CEO model planning and advanced decomposition are not implemented yet.
-- Electron shell is present, reads registry/task-run summaries from desktop SQLite, and can start/resume deterministic persisted task runs. It can opt into provider-backed task execution by environment flag, but there is no provider selection UI yet.
+- Electron shell is present, reads registry/task-run summaries from desktop SQLite, can configure provider metadata, and can start/resume deterministic persisted task runs. It can opt into provider-backed task execution by environment flag, but there is no in-app live execution toggle yet.
 - Electron packaging and Windows EXE generation are not started.

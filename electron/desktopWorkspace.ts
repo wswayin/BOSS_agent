@@ -11,6 +11,7 @@ export interface DesktopWorkspaceOptions {
 export interface DesktopWorkspaceSnapshot {
   registryDbPath: string;
   taskRunDbPath: string;
+  liveProviderExecutionEnabled: boolean;
   company: CompanyProfile;
   roleTemplates: RoleTemplate[];
   employeeProfiles: EmployeeProfile[];
@@ -18,6 +19,15 @@ export interface DesktopWorkspaceSnapshot {
   modelProviders: ModelProviderSetting[];
   taskRuns: DesktopTaskRunSummary[];
   activeTaskRun?: DesktopActiveTaskRun;
+}
+
+export interface DesktopModelProviderUpdate {
+  providerId: string;
+  displayName?: string;
+  enabled: boolean;
+  baseUrl?: string;
+  defaultModel?: string;
+  apiKeyEnvName?: string;
 }
 
 interface RegistrySeed {
@@ -91,7 +101,7 @@ interface RuntimeSettings {
   maxRuntimeMs: number;
 }
 
-interface ModelProviderSetting {
+export interface ModelProviderSetting {
   providerId: string;
   displayName: string;
   enabled: boolean;
@@ -99,6 +109,9 @@ interface ModelProviderSetting {
   defaultModel?: string;
   apiKeyEnvName?: string;
   apiKeyRef?: string;
+  adapterKind?: "openai_compatible" | "claude_messages";
+  credentialEnvName?: string;
+  credentialAvailable?: boolean;
 }
 
 export interface DesktopTaskRunSummary {
@@ -220,6 +233,36 @@ export function createDesktopWorkspaceSnapshot(options: DesktopWorkspaceOptions)
     return {
       registryDbPath,
       taskRunDbPath,
+      liveProviderExecutionEnabled: isTruthyEnv(process.env.BOSS_DESKTOP_USE_LIVE_PROVIDER),
+      ...registry.loadSnapshot(),
+      taskRuns: taskRuns.listTaskRuns(),
+      activeTaskRun: taskRuns.loadActiveTaskRun()
+    };
+  } finally {
+    registry.close();
+    taskRuns.close();
+  }
+}
+
+export function updateDesktopModelProvider(
+  options: DesktopWorkspaceOptions & { provider: DesktopModelProviderUpdate }
+): DesktopWorkspaceSnapshot {
+  mkdirSync(options.dbDir, { recursive: true });
+
+  const registryDbPath = path.join(options.dbDir, "registry.sqlite");
+  const taskRunDbPath = path.join(options.dbDir, "task-runs.sqlite");
+  const seed = readRegistrySeed(options.projectRoot);
+  const registry = new DesktopRegistryDatabase(registryDbPath, options.now);
+  const taskRuns = new DesktopTaskRunDatabase(taskRunDbPath);
+
+  try {
+    registry.syncSeed(seed);
+    registry.updateModelProvider(options.provider);
+
+    return {
+      registryDbPath,
+      taskRunDbPath,
+      liveProviderExecutionEnabled: isTruthyEnv(process.env.BOSS_DESKTOP_USE_LIVE_PROVIDER),
       ...registry.loadSnapshot(),
       taskRuns: taskRuns.listTaskRuns(),
       activeTaskRun: taskRuns.loadActiveTaskRun()
@@ -277,7 +320,10 @@ class DesktopRegistryDatabase {
     });
   }
 
-  loadSnapshot(): Omit<DesktopWorkspaceSnapshot, "registryDbPath" | "taskRunDbPath" | "taskRuns" | "activeTaskRun"> {
+  loadSnapshot(): Omit<
+    DesktopWorkspaceSnapshot,
+    "registryDbPath" | "taskRunDbPath" | "liveProviderExecutionEnabled" | "taskRuns" | "activeTaskRun"
+  > {
     const company = this.loadCompanyProfile();
     const runtimeSettings = this.loadRuntimeSettings();
 
@@ -296,6 +342,33 @@ class DesktopRegistryDatabase {
 
   close(): void {
     this.db.close();
+  }
+
+  updateModelProvider(input: DesktopModelProviderUpdate): void {
+    if (!input.providerId.trim()) {
+      throw new Error("Model provider id is required.");
+    }
+
+    const existing = this.listModelProviders().find((provider) => provider.providerId === input.providerId);
+    const apiKeyEnvName = normalizedOptional(input.apiKeyEnvName ?? existing?.apiKeyEnvName ?? existing?.apiKeyRef);
+    const provider: ModelProviderSetting = {
+      providerId: input.providerId,
+      displayName: normalizedOptional(input.displayName) ?? existing?.displayName ?? input.providerId,
+      enabled: input.enabled,
+      baseUrl: normalizedOptional(input.baseUrl),
+      defaultModel: normalizedOptional(input.defaultModel),
+      apiKeyEnvName,
+      apiKeyRef: apiKeyEnvName ? `env://${stripEnvPrefix(apiKeyEnvName)}` : undefined
+    };
+
+    if (!provider.baseUrl && existing?.baseUrl) {
+      provider.baseUrl = existing.baseUrl;
+    }
+    if (!provider.defaultModel && existing?.defaultModel) {
+      provider.defaultModel = existing.defaultModel;
+    }
+
+    this.saveModelProvider(provider);
   }
 
   private saveCompanyProfile(company: CompanyProfile): void {
@@ -502,6 +575,7 @@ class DesktopRegistryDatabase {
   }
 
   private saveModelProvider(provider: ModelProviderSetting): void {
+    const persistedProvider = stripProviderRuntimeStatus(provider);
     this.db
       .prepare(
         `
@@ -520,7 +594,13 @@ class DesktopRegistryDatabase {
           updated_at = excluded.updated_at
       `
       )
-      .run(provider.providerId, provider.displayName, provider.enabled ? 1 : 0, JSON.stringify(provider), this.now());
+      .run(
+        persistedProvider.providerId,
+        persistedProvider.displayName,
+        persistedProvider.enabled ? 1 : 0,
+        JSON.stringify(persistedProvider),
+        this.now()
+      );
   }
 
   private listModelProviders(): ModelProviderSetting[] {
@@ -528,7 +608,7 @@ class DesktopRegistryDatabase {
       .prepare("SELECT provider_json AS value FROM model_provider_settings ORDER BY provider_id ASC")
       .all() as unknown as JsonRow[];
 
-    return rows.map((row) => JSON.parse(row.value) as ModelProviderSetting);
+    return rows.map((row) => withProviderRuntimeStatus(JSON.parse(row.value) as ModelProviderSetting));
   }
 
   private initialize(): void {
@@ -834,4 +914,45 @@ function createDefaultModelProviders(): ModelProviderSetting[] {
       defaultModel: "claude-sonnet-4-5"
     }
   ];
+}
+
+function withProviderRuntimeStatus(provider: ModelProviderSetting): ModelProviderSetting {
+  const credentialEnvName = normalizedOptional(provider.apiKeyEnvName ?? provider.apiKeyRef);
+
+  return {
+    ...provider,
+    adapterKind: providerAdapterKind(provider),
+    credentialEnvName: credentialEnvName ? stripEnvPrefix(credentialEnvName) : undefined,
+    credentialAvailable: credentialEnvName ? Boolean(process.env[stripEnvPrefix(credentialEnvName)]) : false
+  };
+}
+
+function stripProviderRuntimeStatus(provider: ModelProviderSetting): ModelProviderSetting {
+  return {
+    providerId: provider.providerId,
+    displayName: provider.displayName,
+    enabled: provider.enabled,
+    baseUrl: provider.baseUrl,
+    defaultModel: provider.defaultModel,
+    apiKeyEnvName: provider.apiKeyEnvName,
+    apiKeyRef: provider.apiKeyRef
+  };
+}
+
+function providerAdapterKind(provider: ModelProviderSetting): "openai_compatible" | "claude_messages" {
+  const identity = `${provider.providerId} ${provider.displayName}`.toLowerCase();
+  return identity.includes("anthropic") || identity.includes("claude") ? "claude_messages" : "openai_compatible";
+}
+
+function normalizedOptional(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+function stripEnvPrefix(value: string): string {
+  return value.startsWith("env://") ? value.slice("env://".length) : value;
+}
+
+function isTruthyEnv(value: string | undefined): boolean {
+  return value ? ["1", "true", "yes", "on"].includes(value.trim().toLowerCase()) : false;
 }
