@@ -1,0 +1,75 @@
+# Model Provider Configuration
+
+## Purpose
+
+Provider settings support default OpenAI and Claude endpoints plus custom OpenAI-compatible endpoints.
+
+The registry stores configuration metadata only. Raw API keys must not be stored in SQLite, project files, logs, or task events.
+
+## Provider Fields
+
+`ModelProviderSetting` supports:
+
+- `providerId`: stable provider id, for example `openai`, `anthropic`, or `custom_openai_compatible`
+- `displayName`: user-facing name
+- `enabled`: whether the provider is available for agent selection
+- `baseUrl`: provider API base URL
+- `defaultModel`: default model id
+- `apiKeyEnvName`: environment variable name to read at runtime
+- `apiKeyRef`: optional external credential reference, such as `env://CUSTOM_OPENAI_API_KEY` or a future Windows Credential Manager URI
+
+## Custom URL And Key
+
+Users can configure:
+
+```text
+baseUrl=https://llm-gateway.example.test/v1
+defaultModel=custom-chat-model
+apiKeyEnvName=CUSTOM_OPENAI_API_KEY
+apiKeyRef=env://CUSTOM_OPENAI_API_KEY
+```
+
+Then keep the actual secret outside the database:
+
+```text
+CUSTOM_OPENAI_API_KEY=<secret value>
+```
+
+For local live smoke testing, `.env.local` may contain:
+
+```text
+BOSS_RUN_LIVE_PROVIDER_SMOKE=1
+CUSTOM_OPENAI_BASE_URL=https://llm-gateway.example.test/v1
+CUSTOM_OPENAI_MODEL=custom-chat-model
+CUSTOM_OPENAI_API_KEY=<secret value>
+```
+
+`CUSTOM_OPENAI_BASE_URL` is the API base URL. `OpenAICompatibleModelAdapter` appends `/chat/completions`.
+If the key is stored in a different variable, set `CUSTOM_OPENAI_API_KEY_ENV` to that variable name instead of putting the key in `CUSTOM_OPENAI_API_KEY`.
+
+## Credential Resolver
+
+`EnvCredentialResolver` can check whether an env var is present and resolve it for runtime use.
+
+It never writes secrets and smoke tests do not print secret values.
+
+## Live Smoke Command
+
+The live provider smoke command is opt-in and is not part of the deterministic `npm.cmd run verify` chain.
+
+Run:
+
+```bash
+npm.cmd run smoke:live-openai-compatible
+```
+
+Without `BOSS_RUN_LIVE_PROVIDER_SMOKE=1`, the command exits successfully after printing a skip message.
+With the flag enabled, it requires `CUSTOM_OPENAI_BASE_URL`, `CUSTOM_OPENAI_MODEL`, and the configured API key environment variable.
+
+## Current Files
+
+- `src/domain/registry.ts`
+- `src/security/credentialResolver.ts`
+- `scripts/smoke-registry-persistence.ts`
+- `scripts/smoke-live-openai-compatible.ts`
+- `.env.example`

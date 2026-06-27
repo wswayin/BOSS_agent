@@ -1,0 +1,51 @@
+{
+  "name": "boss-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev:renderer": "vite --host 127.0.0.1",
+    "dev:electron": "wait-on http://127.0.0.1:5173 && npm-run-all build:desktop-runtime build:electron-main && electron dist-electron/main.js",
+    "desktop:dev": "concurrently -k \"npm:dev:renderer\" \"npm:dev:electron\"",
+    "build:renderer": "vite build",
+    "build:desktop-runtime": "tsc -p tsconfig.desktop-runtime.json",
+    "build:electron-main": "tsc -p tsconfig.electron.json",
+    "build:electron": "npm-run-all build:desktop-runtime build:electron-main",
+    "build": "npm-run-all build:renderer build:electron",
+    "verify:personnel": "node scripts/verify-personnel.mjs",
+    "smoke:agent-run": "node --experimental-strip-types scripts/smoke-agent-run.ts",
+    "smoke:ceo-planner": "node --experimental-strip-types scripts/smoke-ceo-planner.ts",
+    "smoke:orchestrator": "node --experimental-strip-types scripts/smoke-orchestrator.ts",
+    "smoke:approval-resume": "node --experimental-strip-types scripts/smoke-approval-resume.ts",
+    "smoke:persistence": "node --no-warnings --experimental-strip-types scripts/smoke-persistence.ts",
+    "smoke:registry": "node --no-warnings --experimental-strip-types scripts/smoke-registry-persistence.ts",
+    "smoke:model-provider": "node --experimental-strip-types scripts/smoke-model-provider.ts",
+    "smoke:claude-provider": "node --experimental-strip-types scripts/smoke-claude-provider.ts",
+    "smoke:http-transport": "node --experimental-strip-types scripts/smoke-http-transport.ts",
+    "smoke:provider-runtime": "node --experimental-strip-types scripts/smoke-provider-runtime.ts",
+    "smoke:desktop-workspace": "node --no-warnings --experimental-strip-types scripts/smoke-desktop-workspace.ts",
+    "smoke:desktop-task-runtime:run": "node --no-warnings --experimental-strip-types scripts/smoke-desktop-task-runtime.ts",
+    "smoke:desktop-task-runtime": "npm-run-all build:electron smoke:desktop-task-runtime:run",
+    "smoke:live-openai-compatible": "node --experimental-strip-types scripts/smoke-live-openai-compatible.ts",
+    "smoke:electron-shell:capture": "electron scripts/smoke-electron-shell.cjs",
+    "smoke:electron-shell": "npm-run-all build smoke:electron-shell:capture",
+    "verify": "node scripts/verify-personnel.mjs && node --experimental-strip-types scripts/smoke-agent-run.ts && node --experimental-strip-types scripts/smoke-ceo-planner.ts && node --experimental-strip-types scripts/smoke-orchestrator.ts && node --experimental-strip-types scripts/smoke-approval-resume.ts && node --no-warnings --experimental-strip-types scripts/smoke-persistence.ts && node --no-warnings --experimental-strip-types scripts/smoke-registry-persistence.ts && node --experimental-strip-types scripts/smoke-model-provider.ts && node --experimental-strip-types scripts/smoke-claude-provider.ts && node --experimental-strip-types scripts/smoke-http-transport.ts && node --experimental-strip-types scripts/smoke-provider-runtime.ts && node --no-warnings --experimental-strip-types scripts/smoke-desktop-workspace.ts && npm.cmd run smoke:desktop-task-runtime"
+  },
+  "dependencies": {
+    "lucide-react": "^0.468.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@types/node": "^22.10.0",
+    "@vitejs/plugin-react": "^4.3.0",
+    "concurrently": "^9.1.0",
+    "electron": "^33.2.0",
+    "npm-run-all": "^4.1.5",
+    "typescript": "^5.7.0",
+    "vite": "^6.0.0",
+    "wait-on": "^8.0.0"
+  }
+}

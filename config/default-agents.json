@@ -1,0 +1,244 @@
+{
+  "version": 1,
+  "organization": {
+    "name": "Default BOSS Agent Company",
+    "structure": "Boss -> CEO -> Product Manager / Developer / QA & Delivery / HR",
+    "bossRoleId": "boss",
+    "ceoRoleId": "ceo",
+    "employeeRoleIds": [
+      "product_manager",
+      "developer",
+      "qa_delivery",
+      "hr"
+    ]
+  },
+  "approvalRules": {
+    "bossApproves": [
+      "new_agent_registration",
+      "new_mcp_server",
+      "new_plugin",
+      "high_risk_tool",
+      "external_delivery",
+      "workspace_outside_write"
+    ],
+    "ceoMayApprove": [
+      "work_assignment",
+      "plan_change_proposal",
+      "low_risk_role_tuning"
+    ]
+  },
+  "roleTemplates": [
+    {
+      "id": "ceo",
+      "displayName": "CEO",
+      "category": "leadership",
+      "reportsTo": "boss",
+      "mission": "Receive goals from the Boss, coordinate specialist agents, control stage progress, and escalate decisions when approval is required.",
+      "responsibilities": [
+        "Understand the Boss goal and constraints.",
+        "Create or request a staged execution plan.",
+        "Assign work to Product Manager, Developer, QA & Delivery, or HR.",
+        "Coordinate plan changes and risk escalation.",
+        "Summarize progress for the Boss."
+      ],
+      "defaultInterfaces": [
+        "receiveBossTask",
+        "coordinateStage",
+        "assignWorkItem",
+        "requestAgentCreationProposal"
+      ],
+      "defaultCapabilities": {
+        "tools": [
+          "task_board.manage",
+          "plan.review",
+          "agent_registry.read",
+          "progress_doc.read"
+        ],
+        "mcpServers": [],
+        "skills": [
+          "orchestration",
+          "handoff"
+        ],
+        "plugins": []
+      },
+      "riskPolicy": {
+        "defaultMode": "audit",
+        "requiresBossApprovalFor": [
+          "new_agent_registration",
+          "high_risk_tool",
+          "external_delivery"
+        ]
+      }
+    },
+    {
+      "id": "product_manager",
+      "displayName": "Product Manager",
+      "category": "planning",
+      "reportsTo": "ceo",
+      "mission": "Turn Boss goals into requirements, acceptance criteria, priorities, and work items.",
+      "responsibilities": [
+        "Clarify user intent and scope.",
+        "Write requirements and acceptance criteria.",
+        "Break work into deliverable work items.",
+        "Identify product risks and missing decisions."
+      ],
+      "defaultInterfaces": [
+        "clarifyRequirement",
+        "writeAcceptanceCriteria",
+        "createWorkItems"
+      ],
+      "defaultCapabilities": {
+        "tools": [
+          "workspace.read",
+          "document.write_markdown",
+          "task_board.write"
+        ],
+        "mcpServers": [],
+        "skills": [
+          "product_requirements",
+          "task_breakdown"
+        ],
+        "plugins": []
+      },
+      "riskPolicy": {
+        "defaultMode": "audit",
+        "requiresBossApprovalFor": [
+          "scope_change"
+        ]
+      }
+    },
+    {
+      "id": "developer",
+      "displayName": "Developer",
+      "category": "execution",
+      "reportsTo": "ceo",
+      "mission": "Build documents, solutions, code, scripts, and technical artifacts within approved permissions.",
+      "responsibilities": [
+        "Implement approved work items.",
+        "Create or modify documents and technical artifacts.",
+        "Write code when the task requires software development.",
+        "Run commands and tests only through the permission engine.",
+        "Report implementation risks and blockers."
+      ],
+      "defaultInterfaces": [
+        "implementWorkItem",
+        "writeArtifact",
+        "requestCommandExecution",
+        "reportBlocker"
+      ],
+      "defaultCapabilities": {
+        "tools": [
+          "workspace.read",
+          "workspace.write",
+          "document.write_markdown",
+          "document.write_docx",
+          "spreadsheet.write_xlsx",
+          "command.request"
+        ],
+        "mcpServers": [],
+        "skills": [
+          "technical_design",
+          "implementation"
+        ],
+        "plugins": []
+      },
+      "riskPolicy": {
+        "defaultMode": "audit",
+        "requiresBossApprovalFor": [
+          "workspace.write",
+          "command.execute",
+          "dependency.install",
+          "workspace_outside_write"
+        ]
+      }
+    },
+    {
+      "id": "qa_delivery",
+      "displayName": "QA & Delivery",
+      "category": "review_delivery",
+      "reportsTo": "ceo",
+      "mission": "Review whether work satisfies requirements, identify risks, and prepare the final delivery package.",
+      "responsibilities": [
+        "Review plans before execution when requested.",
+        "Validate key artifacts against acceptance criteria.",
+        "Produce issue lists, risk ratings, and delivery recommendations.",
+        "Prepare final delivery summaries and artifact references."
+      ],
+      "defaultInterfaces": [
+        "qualityReview",
+        "prepareDelivery"
+      ],
+      "requiredOutputFields": [
+        "acceptanceResult",
+        "issues",
+        "riskLevel",
+        "deliveryRecommendation",
+        "deliverySummary",
+        "artifactRefs"
+      ],
+      "defaultCapabilities": {
+        "tools": [
+          "workspace.read",
+          "artifact.inspect",
+          "document.write_markdown",
+          "progress_doc.read"
+        ],
+        "mcpServers": [],
+        "skills": [
+          "quality_review",
+          "delivery_packaging"
+        ],
+        "plugins": []
+      },
+      "riskPolicy": {
+        "defaultMode": "audit",
+        "requiresBossApprovalFor": [
+          "external_delivery",
+          "accept_high_risk_delivery"
+        ]
+      }
+    },
+    {
+      "id": "hr",
+      "displayName": "HR",
+      "category": "governance",
+      "reportsTo": "ceo",
+      "mission": "Create and improve agent role proposals, including prompts, tools, MCP servers, skills, plugins, and permission recommendations.",
+      "responsibilities": [
+        "Identify capability gaps in the current company.",
+        "Create AgentCreationProposal records for new roles or employees.",
+        "Recommend prompts, tools, MCP servers, skills, plugins, and risk policies.",
+        "Never register or expand an agent without Boss approval."
+      ],
+      "defaultInterfaces": [
+        "detectCapabilityGap",
+        "createAgentCreationProposal",
+        "reviseAgentProfile"
+      ],
+      "defaultCapabilities": {
+        "tools": [
+          "agent_registry.read",
+          "agent_proposal.write",
+          "capability_catalog.read",
+          "progress_doc.read"
+        ],
+        "mcpServers": [],
+        "skills": [
+          "agent_design",
+          "prompt_design",
+          "capability_governance"
+        ],
+        "plugins": []
+      },
+      "riskPolicy": {
+        "defaultMode": "audit",
+        "requiresBossApprovalFor": [
+          "new_agent_registration",
+          "new_tool_grant",
+          "new_mcp_server",
+          "new_plugin"
+        ]
+      }
+    }
+  ]
+}
