@@ -7,6 +7,7 @@ export interface DesktopTaskRunStartInput {
   dbDir: string;
   projectRoot: string;
   goal: string;
+  liveProviderExecutionSessionEnabled?: boolean;
   runtimeRoot?: string;
   now?: () => string;
 }
@@ -17,6 +18,7 @@ export interface DesktopTaskRunApprovalInput {
   taskRunId?: string;
   approved: boolean;
   reason?: string;
+  liveProviderExecutionSessionEnabled?: boolean;
   runtimeRoot?: string;
   now?: () => string;
 }
@@ -31,7 +33,6 @@ interface RuntimeModules {
       decision: { approved: boolean; decidedBy: "boss"; reason?: string }
     ) => Promise<RuntimeTaskRunResult>;
   };
-  ScriptedModelAdapter: new (id: string, script: RuntimeModelStep[]) => Record<string, unknown>;
   resolveProviderBackedModelAdapter: (options: {
     providers: RuntimeModelProviderSetting[];
     preferredProviderId?: string;
@@ -51,13 +52,10 @@ interface RuntimeModules {
     loadTaskRunRecord: (taskRunId: string) => { plan: RuntimeTaskRunPlan; result: RuntimeTaskRunResult } | undefined;
     close: () => void;
   };
-  createCEOPlanFromBossGoal: (
+  createCEOPlanFromBossGoalWithModel: (
     request: Record<string, unknown>,
     options: Record<string, unknown>
-  ) => {
-    plan: RuntimeTaskRunPlan;
-    validationIssues: Array<{ severity: "error" | "warning"; message: string }>;
-  };
+  ) => Promise<RuntimePlanningResult>;
   createInMemoryTools: () => unknown[];
   hasBlockingPlanIssues: (issues: Array<{ severity: "error" | "warning" }>) => boolean;
 }
@@ -94,21 +92,20 @@ interface RuntimeTaskRunResult {
   events: unknown[];
 }
 
-type RuntimeModelStep =
-  | {
-      type: "tool_call";
-      summary: string;
-      request: {
-        id: string;
-        toolName: string;
-        arguments: Record<string, unknown>;
-        reason: string;
-      };
-    }
-  | {
-      type: "final";
-      content: string;
-    };
+interface RuntimeEmployeeProfile {
+  id: string;
+  roleTemplateId: string;
+  displayName: string;
+  status: string;
+  modelProviderId?: string;
+  modelName?: string;
+}
+
+interface RuntimePlanningResult {
+  plan: RuntimeTaskRunPlan;
+  validationIssues: Array<{ severity: "error" | "warning"; message: string }>;
+  draftSource?: "model" | "deterministic_fallback";
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 let runtimeModulesPromise: Promise<RuntimeModules> | undefined;
@@ -121,16 +118,10 @@ export async function startDesktopTaskRun(input: DesktopTaskRunStartInput): Prom
 
   const snapshot = createDesktopWorkspaceSnapshot(input);
   const runtime = await loadRuntimeModules(input.runtimeRoot);
-  const planningResult = runtime.createCEOPlanFromBossGoal(
-    {
-      id: `task_${Date.now().toString(36)}_${safeId(goal).slice(0, 28)}`,
-      title: deriveTitle(goal),
-      goal
-    },
-    {
-      availableRoleIds: snapshot.company.employeeRoleIds
-    }
-  );
+  const planningModel = createRequiredDesktopPlanningModel(runtime, snapshot);
+  const planningResult = await createDesktopPlanningResult(runtime, snapshot, goal, planningModel, input.now).catch((error: unknown) => {
+    throw new Error(`CEO 模型规划失败：${errorMessage(error)}`);
+  });
 
   if (runtime.hasBlockingPlanIssues(planningResult.validationIssues)) {
     throw new Error(
@@ -141,8 +132,10 @@ export async function startDesktopTaskRun(input: DesktopTaskRunStartInput): Prom
     );
   }
 
-  const orchestrator = createOrchestrator(runtime, snapshot, goal, input.now);
-  const result = await orchestrator.runPlan(planningResult.plan);
+  const orchestrator = createOrchestrator(runtime, snapshot, input.now);
+  const result = await orchestrator.runPlan(planningResult.plan).catch((error: unknown) => {
+    throw new Error(`员工模型执行失败：${errorMessage(error)}`);
+  });
   const store = new runtime.SQLiteTaskRunStore({ filename: snapshot.taskRunDbPath, now: input.now });
 
   try {
@@ -171,12 +164,16 @@ export async function resolveDesktopTaskApproval(input: DesktopTaskRunApprovalIn
       throw new Error(`Task run not found: ${taskRunId}`);
     }
 
-    const orchestrator = createOrchestrator(runtime, snapshot, record.plan.goal, input.now);
-    const result = await orchestrator.resumeAfterApproval(record.plan, record.result, {
-      approved: input.approved,
-      decidedBy: "boss",
-      reason: input.reason ?? (input.approved ? "Approved from desktop UI." : "Rejected from desktop UI.")
-    });
+    const orchestrator = createOrchestrator(runtime, snapshot, input.now);
+    const result = await orchestrator
+      .resumeAfterApproval(record.plan, record.result, {
+        approved: input.approved,
+        decidedBy: "boss",
+        reason: input.reason ?? (input.approved ? "Approved from desktop UI." : "Rejected from desktop UI.")
+      })
+      .catch((error: unknown) => {
+        throw new Error(`审批恢复后的模型执行失败：${errorMessage(error)}`);
+      });
     store.saveTaskRunResult(record.plan, result);
   } finally {
     store.close();
@@ -188,11 +185,9 @@ export async function resolveDesktopTaskApproval(input: DesktopTaskRunApprovalIn
 function createOrchestrator(
   runtime: RuntimeModules,
   snapshot: DesktopWorkspaceSnapshot,
-  commandText: string,
   now?: () => string
 ) {
   const activeEmployees = snapshot.employeeProfiles.filter((employee) => employee.status === "active");
-  const liveModel = createDesktopLiveModel(runtime, snapshot);
 
   return new runtime.CEOOrchestrator({
     agents: activeEmployees,
@@ -204,98 +199,124 @@ function createOrchestrator(
     },
     maxConcurrentWorkItems: snapshot.runtimeSettings.maxConcurrentWorkItems,
     now,
-    runnerFactory: ({ workItem }: { workItem: { id: string; title: string; assignedRoleId: string } }) =>
+    runnerFactory: ({
+      agent,
+      workItem
+    }: {
+      agent: RuntimeEmployeeProfile;
+      workItem: { id: string; title: string; assignedRoleId: string };
+    }) =>
       new runtime.AgentRunHarness({
-        model:
-          liveModel ??
-          new runtime.ScriptedModelAdapter(
-            `desktop-script-${workItem.id}`,
-            createScriptForWorkItem(workItem.assignedRoleId, workItem.title, commandText)
-          ),
+        model: createRequiredDesktopEmployeeLiveModel(runtime, snapshot, agent),
         tools: runtime.createInMemoryTools(),
         now
       })
   });
 }
 
-function createDesktopLiveModel(
+async function createDesktopPlanningResult(
+  runtime: RuntimeModules,
+  snapshot: DesktopWorkspaceSnapshot,
+  goal: string,
+  liveModel: Record<string, unknown>,
+  now?: () => string
+): Promise<RuntimePlanningResult> {
+  const request = {
+    id: `task_${Date.now().toString(36)}_${safeId(goal).slice(0, 28)}`,
+    title: deriveTitle(goal),
+    goal
+  };
+  const options = {
+    availableRoleIds: [snapshot.company.ceoRoleId, ...snapshot.company.employeeRoleIds]
+  };
+
+  return runtime.createCEOPlanFromBossGoalWithModel(request, {
+    ...options,
+    model: liveModel,
+    allowDeterministicFallback: false,
+    now
+  });
+}
+
+function createRequiredDesktopPlanningModel(
   runtime: RuntimeModules,
   snapshot: DesktopWorkspaceSnapshot
-): Record<string, unknown> | undefined {
-  if (!isTruthyEnv(process.env.BOSS_DESKTOP_USE_LIVE_PROVIDER)) {
-    return undefined;
+): Record<string, unknown> {
+  if (!snapshot.liveProviderExecutionEnabled) {
+    throw new Error(
+      "模型执行未启用：请先配置可运行的模型服务并启用本次会话执行。Model execution is not enabled."
+    );
   }
 
   const resolution = runtime.resolveProviderBackedModelAdapter({
     providers: snapshot.modelProviders,
-    preferredProviderId: emptyToUndefined(process.env.BOSS_DESKTOP_MODEL_PROVIDER_ID),
-    timeoutMs: parsePositiveInteger(process.env.BOSS_DESKTOP_LIVE_PROVIDER_TIMEOUT_MS, 30_000)
+    preferredProviderId: snapshot.liveProviderExecutionStatus.preferredProviderId,
+    timeoutMs: snapshot.liveProviderExecutionStatus.timeoutMs
   });
 
   if (!resolution.ok) {
-    throw new Error(`Desktop live provider is enabled, but no model provider can run. ${resolution.reason}`);
+    throw new Error(`模型服务不可运行：${resolution.reason}`);
   }
 
   return resolution.adapter;
 }
 
-function createScriptForWorkItem(roleId: string, workItemTitle: string, commandText: string): RuntimeModelStep[] {
-  if (roleId === "developer") {
-    const toolCallId = `cmd_${safeId(workItemTitle).slice(0, 32) || "desktop"}`;
-
-    return [
-      {
-        type: "tool_call",
-        summary: "Developer requests permission-controlled command handling.",
-        request: {
-          id: toolCallId,
-          toolName: "command.request",
-          arguments: {
-            toolCallId,
-            command: suggestedCommand(commandText)
-          },
-          reason: "The Boss command requires the permission system before command execution can be recorded."
-        }
-      },
-      {
-        type: "final",
-        content: "Developer recorded the approved command request without executing a real shell command."
-      }
-    ];
+function createRequiredDesktopEmployeeLiveModel(
+  runtime: RuntimeModules,
+  snapshot: DesktopWorkspaceSnapshot,
+  employee: RuntimeEmployeeProfile
+): Record<string, unknown> {
+  if (!snapshot.liveProviderExecutionEnabled) {
+    throw new Error(
+      `模型执行未启用：员工 ${employee.displayName} 无法运行模型。请先配置可运行的模型服务。Model execution is not enabled.`
+    );
   }
 
-  if (roleId === "qa_delivery") {
-    return [
-      {
-        type: "final",
-        content: "QA & Delivery reviewed the task state and prepared the delivery summary."
-      }
-    ];
+  const preferredProviderId = normalizedOptional(employee.modelProviderId) ?? snapshot.liveProviderExecutionStatus.preferredProviderId;
+  const providers = applyEmployeeModelPreference(snapshot.modelProviders, preferredProviderId, employee.modelName);
+  const resolution = runtime.resolveProviderBackedModelAdapter({
+    providers,
+    preferredProviderId,
+    timeoutMs: snapshot.liveProviderExecutionStatus.timeoutMs
+  });
+
+  if (!resolution.ok) {
+    throw new Error(
+      `员工模型不可运行：${employee.displayName} 的模型配置无法使用。${resolution.reason}`
+    );
   }
 
-  if (roleId === "hr") {
-    return [
-      {
-        type: "final",
-        content: "HR prepared an auditable role or capability proposal without activating a new employee."
-      }
-    ];
+  return resolution.adapter;
+}
+
+function applyEmployeeModelPreference(
+  providers: RuntimeModelProviderSetting[],
+  preferredProviderId: string | undefined,
+  modelName: string | undefined
+): RuntimeModelProviderSetting[] {
+  const normalizedModelName = normalizedOptional(modelName);
+  if (!preferredProviderId || !normalizedModelName) {
+    return providers;
   }
 
-  return [
-    {
-      type: "final",
-      content: "Product Manager clarified requirements, acceptance criteria, and execution risks."
-    }
-  ];
+  return providers.map((provider) =>
+    provider.providerId === preferredProviderId ? { ...provider, defaultModel: normalizedModelName } : provider
+  );
 }
 
 async function loadRuntimeModules(runtimeRoot?: string): Promise<RuntimeModules> {
   if (!runtimeModulesPromise) {
-    runtimeModulesPromise = importRuntimeModules(runtimeRoot ?? path.join(__dirname, "..", "dist-desktop-runtime"));
+    runtimeModulesPromise = importRuntimeModules(runtimeRoot ?? defaultRuntimeRoot());
   }
 
   return runtimeModulesPromise;
+}
+
+function defaultRuntimeRoot(): string {
+  const bundledRoot = path.join(__dirname, "..", "dist-desktop-runtime");
+  const unpackedRoot = bundledRoot.replace(`${path.sep}app.asar${path.sep}`, `${path.sep}app.asar.unpacked${path.sep}`);
+
+  return unpackedRoot !== bundledRoot && existsSync(unpackedRoot) ? unpackedRoot : bundledRoot;
 }
 
 async function importRuntimeModules(runtimeRoot: string): Promise<RuntimeModules> {
@@ -304,11 +325,10 @@ async function importRuntimeModules(runtimeRoot: string): Promise<RuntimeModules
     throw new Error(`Desktop runtime build is missing. Run npm.cmd run build:desktop-runtime. Missing: ${requiredEntry}`);
   }
 
-  const [orchestrator, planner, harness, fakeModel, tools, persistence, modelProviders] = await Promise.all([
+  const [orchestrator, planner, harness, tools, persistence, modelProviders] = await Promise.all([
     import(pathToFileURL(path.join(runtimeRoot, "orchestrator", "ceoOrchestrator.js")).href),
     import(pathToFileURL(path.join(runtimeRoot, "orchestrator", "ceoPlanner.js")).href),
     import(pathToFileURL(path.join(runtimeRoot, "runtime", "agentRunHarness.js")).href),
-    import(pathToFileURL(path.join(runtimeRoot, "runtime", "fakeModelAdapter.js")).href),
     import(pathToFileURL(path.join(runtimeRoot, "runtime", "inMemoryTools.js")).href),
     import(pathToFileURL(path.join(runtimeRoot, "persistence", "sqliteTaskRunStore.js")).href),
     import(pathToFileURL(path.join(runtimeRoot, "model-providers", "providerRuntime.js")).href)
@@ -317,10 +337,9 @@ async function importRuntimeModules(runtimeRoot: string): Promise<RuntimeModules
   return {
     AgentRunHarness: harness.AgentRunHarness,
     CEOOrchestrator: orchestrator.CEOOrchestrator,
-    ScriptedModelAdapter: fakeModel.ScriptedModelAdapter,
     resolveProviderBackedModelAdapter: modelProviders.resolveProviderBackedModelAdapter,
     SQLiteTaskRunStore: persistence.SQLiteTaskRunStore,
-    createCEOPlanFromBossGoal: planner.createCEOPlanFromBossGoal,
+    createCEOPlanFromBossGoalWithModel: planner.createCEOPlanFromBossGoalWithModel,
     createInMemoryTools: tools.createInMemoryTools,
     hasBlockingPlanIssues: planner.hasBlockingPlanIssues
   };
@@ -336,15 +355,6 @@ interface RuntimeModelProviderSetting {
   apiKeyRef?: string;
 }
 
-function suggestedCommand(commandText: string): string {
-  const normalized = commandText.trim();
-  if (/npm\.cmd\s+run\s+\w+/i.test(normalized)) {
-    return normalized;
-  }
-
-  return "npm.cmd run verify";
-}
-
 function deriveTitle(goal: string): string {
   const normalized = goal.replace(/\s+/g, " ").trim();
   if (normalized.length <= 72) {
@@ -352,28 +362,6 @@ function deriveTitle(goal: string): string {
   }
 
   return `${normalized.slice(0, 69).trim()}...`;
-}
-
-function isTruthyEnv(value: string | undefined): boolean {
-  return value ? ["1", "true", "yes", "on"].includes(value.trim().toLowerCase()) : false;
-}
-
-function emptyToUndefined(value: string | undefined): string | undefined {
-  const trimmed = value?.trim();
-  return trimmed ? trimmed : undefined;
-}
-
-function parsePositiveInteger(value: string | undefined, fallback: number): number {
-  if (!value) {
-    return fallback;
-  }
-
-  const parsed = Number.parseInt(value, 10);
-  if (!Number.isFinite(parsed) || parsed <= 0) {
-    throw new Error("BOSS_DESKTOP_LIVE_PROVIDER_TIMEOUT_MS must be a positive integer.");
-  }
-
-  return parsed;
 }
 
 function safeId(value: string): string {
@@ -385,4 +373,13 @@ function safeId(value: string): string {
       .replace(/[^a-z0-9]+/g, "_")
       .replace(/^_+|_+$/g, "") || "task"
   );
+}
+
+function normalizedOptional(value: string | undefined): string | undefined {
+  const normalized = value?.trim();
+  return normalized ? normalized : undefined;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

@@ -2,7 +2,10 @@
   "name": "boss-agent",
   "version": "0.1.0",
   "private": true,
+  "description": "BOSS Agent Windows desktop shell",
+  "author": "BOSS Agent Contributors",
   "type": "module",
+  "main": "dist-electron/main.js",
   "scripts": {
     "dev:renderer": "vite --host 127.0.0.1",
     "dev:electron": "wait-on http://127.0.0.1:5173 && npm-run-all build:desktop-runtime build:electron-main && electron dist-electron/main.js",
@@ -12,6 +15,7 @@
     "build:electron-main": "tsc -p tsconfig.electron.json",
     "build:electron": "npm-run-all build:desktop-runtime build:electron-main",
     "build": "npm-run-all build:renderer build:electron",
+    "assets:icon": "node scripts/generate-app-icon.cjs",
     "verify:personnel": "node scripts/verify-personnel.mjs",
     "smoke:agent-run": "node --experimental-strip-types scripts/smoke-agent-run.ts",
     "smoke:ceo-planner": "node --experimental-strip-types scripts/smoke-ceo-planner.ts",
@@ -27,8 +31,16 @@
     "smoke:desktop-task-runtime:run": "node --no-warnings --experimental-strip-types scripts/smoke-desktop-task-runtime.ts",
     "smoke:desktop-task-runtime": "npm-run-all build:electron smoke:desktop-task-runtime:run",
     "smoke:live-openai-compatible": "node --experimental-strip-types scripts/smoke-live-openai-compatible.ts",
+    "smoke:electron-runtime": "electron scripts/smoke-electron-runtime.cjs",
     "smoke:electron-shell:capture": "electron scripts/smoke-electron-shell.cjs",
     "smoke:electron-shell": "npm-run-all build smoke:electron-shell:capture",
+    "smoke:electron-packaged": "node scripts/smoke-packaged-electron.cjs",
+    "smoke:win-installer-artifact": "node scripts/smoke-win-installer-artifact.cjs",
+    "release:manifest": "node scripts/generate-release-manifest.cjs",
+    "package:win:dir:run": "node scripts/package-win-dir.cjs",
+    "package:win:dir": "npm-run-all assets:icon smoke:electron-runtime build package:win:dir:run smoke:electron-packaged",
+    "package:win:run": "node scripts/package-win-dir.cjs --installer",
+    "package:win": "npm-run-all assets:icon smoke:electron-runtime build package:win:run smoke:electron-packaged smoke:win-installer-artifact release:manifest",
     "verify": "node scripts/verify-personnel.mjs && node --experimental-strip-types scripts/smoke-agent-run.ts && node --experimental-strip-types scripts/smoke-ceo-planner.ts && node --experimental-strip-types scripts/smoke-orchestrator.ts && node --experimental-strip-types scripts/smoke-approval-resume.ts && node --no-warnings --experimental-strip-types scripts/smoke-persistence.ts && node --no-warnings --experimental-strip-types scripts/smoke-registry-persistence.ts && node --experimental-strip-types scripts/smoke-model-provider.ts && node --experimental-strip-types scripts/smoke-claude-provider.ts && node --experimental-strip-types scripts/smoke-http-transport.ts && node --experimental-strip-types scripts/smoke-provider-runtime.ts && node --no-warnings --experimental-strip-types scripts/smoke-desktop-workspace.ts && npm.cmd run smoke:desktop-task-runtime"
   },
   "dependencies": {
@@ -37,15 +49,50 @@
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
+    "@electron/asar": "^3.4.1",
+    "@types/node": "^22.10.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
-    "@types/node": "^22.10.0",
     "@vitejs/plugin-react": "^4.3.0",
     "concurrently": "^9.1.0",
-    "electron": "^33.2.0",
+    "electron": "^42.5.0",
+    "electron-builder": "^26.15.3",
     "npm-run-all": "^4.1.5",
     "typescript": "^5.7.0",
     "vite": "^6.0.0",
     "wait-on": "^8.0.0"
+  },
+  "build": {
+    "appId": "local.boss-agent.desktop",
+    "productName": "BOSS Agent",
+    "asar": true,
+    "asarUnpack": [
+      "dist-desktop-runtime/**/*"
+    ],
+    "icon": "assets/app-icon.png",
+    "directories": {
+      "output": "out"
+    },
+    "files": [
+      "assets/app-icon.ico",
+      "assets/app-icon.png",
+      "config/default-agents.json",
+      "dist/**/*",
+      "dist-desktop-runtime/**/*",
+      "dist-electron/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "assets/app-icon.ico",
+      "artifactName": "BOSS-Agent-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true
+    }
   }
 }

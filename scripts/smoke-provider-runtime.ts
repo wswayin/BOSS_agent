@@ -8,6 +8,7 @@ import {
 } from "../src/model-providers/providerRuntime.ts";
 import { AgentRunHarness } from "../src/runtime/agentRunHarness.ts";
 import type { AgentRunContext } from "../src/runtime/events.ts";
+import { WindowsCredentialResolver } from "../src/security/credentialResolver.ts";
 
 const previousOpenAIKey = process.env.PROVIDER_RUNTIME_OPENAI_KEY;
 const previousClaudeKey = process.env.PROVIDER_RUNTIME_CLAUDE_KEY;
@@ -17,6 +18,7 @@ process.env.PROVIDER_RUNTIME_CLAUDE_KEY = "mock-claude-runtime-secret";
 try {
   await verifyOpenAICompatibleFactory();
   await verifyClaudeFactory();
+  await verifyWindowsCredentialFactory();
   verifyUnavailableProviders();
 
   console.log("Provider runtime smoke passed.");
@@ -125,6 +127,60 @@ async function verifyClaudeFactory(): Promise<void> {
   );
 }
 
+async function verifyWindowsCredentialFactory(): Promise<void> {
+  const transport = new MockJsonTransport([
+    {
+      choices: [
+        {
+          message: {
+            content: "Windows Credential Manager provider runtime completed."
+          }
+        }
+      ]
+    }
+  ]);
+  const provider: ModelProviderSetting = {
+    providerId: "wincred_gateway",
+    displayName: "WinCred Gateway",
+    enabled: true,
+    baseUrl: "https://wincred-gateway.example.test/v1",
+    defaultModel: "wincred-model",
+    apiKeyRef: "wincred://BOSS%20Agent%2FProvider%20Runtime%20Smoke"
+  };
+  const credentialResolver = new WindowsCredentialResolver({
+    platform: "win32",
+    readCredential: (targetName) =>
+      targetName === "BOSS Agent/Provider Runtime Smoke" ? "mock-wincred-runtime-secret" : undefined
+  });
+  const availability = inspectProviderRuntimeAvailability(provider, credentialResolver);
+  assert(availability.credentialOk, "Windows Credential Manager credential should be reported as available.");
+  assert(availability.credentialSource === "wincred", "Windows credential availability should expose wincred source.");
+  assert(
+    availability.credentialTargetName === "BOSS Agent/Provider Runtime Smoke",
+    "Windows credential availability should expose the target name only."
+  );
+
+  const resolution = resolveProviderBackedModelAdapter({
+    providers: [provider],
+    transport,
+    credentialResolver
+  });
+
+  assert(resolution.ok, "Enabled wincred provider should resolve.");
+
+  const harness = new AgentRunHarness({
+    model: resolution.adapter,
+    tools: []
+  });
+  const result = await harness.run(createContext("run_provider_runtime_wincred"));
+
+  assert(result.status === "completed", "WinCred factory adapter should complete a run.");
+  assert(
+    transport.requests[0].headers.authorization === "Bearer mock-wincred-runtime-secret",
+    "WinCred factory adapter should resolve the credential at request time."
+  );
+}
+
 function verifyUnavailableProviders(): void {
   const disabled = inspectProviderRuntimeAvailability({
     providerId: "openai",
@@ -155,6 +211,31 @@ function verifyUnavailableProviders(): void {
   assert(
     !missingCredential.reason.includes("mock-openai-runtime-secret"),
     "Unavailable reason must not include credential values."
+  );
+
+  const missingWinCred = resolveProviderBackedModelAdapter({
+    providers: [
+      {
+        providerId: "missing_wincred",
+        displayName: "Missing WinCred",
+        enabled: true,
+        defaultModel: "custom-model",
+        apiKeyRef: "wincred://BOSS%20Agent%2FMissing"
+      }
+    ],
+    credentialResolver: new WindowsCredentialResolver({
+      platform: "win32",
+      readCredential: () => undefined
+    })
+  });
+  assert(!missingWinCred.ok, "Missing wincred provider credential should not resolve.");
+  assert(
+    missingWinCred.reason.includes("Windows Credential Manager entry is not available."),
+    "Missing wincred provider credential should explain that the target is unavailable."
+  );
+  assert(
+    !missingWinCred.reason.includes("mock-wincred-runtime-secret"),
+    "WinCred unavailable reason must not include credential values."
   );
 
   const disabledOnly = resolveProviderBackedModelAdapter({

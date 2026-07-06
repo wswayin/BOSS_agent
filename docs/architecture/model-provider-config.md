@@ -16,7 +16,7 @@ The registry stores configuration metadata only. Raw API keys must not be stored
 - `baseUrl`: provider API base URL
 - `defaultModel`: default model id
 - `apiKeyEnvName`: environment variable name to read at runtime
-- `apiKeyRef`: optional external credential reference, such as `env://CUSTOM_OPENAI_API_KEY` or a future Windows Credential Manager URI
+- `apiKeyRef`: optional external credential reference, such as `env://CUSTOM_OPENAI_API_KEY` or `wincred://BOSS%20Agent%2FCustom%20Provider`
 
 ## Custom URL And Key
 
@@ -35,6 +35,15 @@ Then keep the actual secret outside the database:
 CUSTOM_OPENAI_API_KEY=<secret value>
 ```
 
+Alternatively, advanced local configuration can store only a Windows Credential Manager target reference:
+
+```text
+apiKeyEnvName=
+apiKeyRef=wincred://BOSS%20Agent%2FCustom%20Provider
+```
+
+The target name is URL-decoded before lookup. The credential value is read from Windows Credential Manager at runtime and is not stored in SQLite or printed in logs.
+
 For local live smoke testing, `.env.local` may contain:
 
 ```text
@@ -51,7 +60,9 @@ If the key is stored in a different variable, set `CUSTOM_OPENAI_API_KEY_ENV` to
 
 `EnvCredentialResolver` can check whether an env var is present and resolve it for runtime use.
 
-It never writes secrets and smoke tests do not print secret values.
+`WindowsCredentialResolver` can resolve `wincred://...` references on Windows through Windows Credential Manager. The default provider runtime resolver checks env-style credentials first, then Windows Credential Manager references.
+
+Resolvers never write secrets and smoke tests do not print secret values.
 
 ## Desktop Configuration UI
 
@@ -65,7 +76,9 @@ The UI can save:
 - `apiKeyEnvName`
 - derived `apiKeyRef` in `env://...` form
 
-The UI does not accept raw API key values. The desktop workspace snapshot exposes only whether the configured environment variable is present.
+The UI does not accept raw API key values. The desktop workspace snapshot exposes only whether the configured credential reference is present. The current Provider panel writes env-var credential references; `wincred://...` references can be preserved when already present in registry data.
+
+Desktop task execution no longer uses offline scripted fallback. A task can start only when a provider is enabled, has a default model, has an available credential reference, and live execution is enabled through `BOSS_DESKTOP_USE_LIVE_PROVIDER=1` or the session toggle. Missing configuration, unavailable credentials, invalid CEO model plans, and provider request failures are surfaced as errors to the UI.
 
 ## Live Smoke Command
 
@@ -86,7 +99,9 @@ With the flag enabled, it requires `CUSTOM_OPENAI_BASE_URL`, `CUSTOM_OPENAI_MODE
 - `electron/desktopWorkspace.ts`
 - `src/renderer/App.tsx`
 - `src/security/credentialResolver.ts`
+- `src/model-providers/providerRuntime.ts`
 - `scripts/smoke-registry-persistence.ts`
+- `scripts/smoke-provider-runtime.ts`
 - `scripts/smoke-desktop-workspace.ts`
 - `scripts/smoke-live-openai-compatible.ts`
 - `.env.example`

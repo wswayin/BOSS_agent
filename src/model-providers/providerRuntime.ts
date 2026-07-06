@@ -1,5 +1,5 @@
 import type { ModelProviderSetting } from "../domain/registry.ts";
-import { EnvCredentialResolver, type CredentialResolver } from "../security/credentialResolver.ts";
+import { createDefaultCredentialResolver, type CredentialResolver, type CredentialSource } from "../security/credentialResolver.ts";
 import type { ModelAdapter } from "../runtime/events.ts";
 import { ClaudeMessagesModelAdapter } from "./claudeMessagesAdapter.ts";
 import { FetchJsonTransport, type JsonTransport } from "./jsonTransport.ts";
@@ -28,7 +28,10 @@ export interface ProviderRuntimeAvailability {
   enabled: boolean;
   adapterKind: ProviderAdapterKind;
   credentialOk: boolean;
+  credentialSource?: CredentialSource;
+  credentialName?: string;
   credentialEnvName?: string;
+  credentialTargetName?: string;
   reason?: string;
 }
 
@@ -48,7 +51,7 @@ export type ProviderBackedModelAdapterResolution =
 export function resolveProviderBackedModelAdapter(
   options: ResolveProviderBackedModelAdapterOptions
 ): ProviderBackedModelAdapterResolution {
-  const credentialResolver = options.credentialResolver ?? new EnvCredentialResolver();
+  const credentialResolver = options.credentialResolver ?? createDefaultCredentialResolver();
   const candidates = options.preferredProviderId
     ? options.providers.filter((provider) => provider.providerId === options.preferredProviderId)
     : options.providers;
@@ -79,7 +82,7 @@ export function resolveProviderBackedModelAdapter(
 }
 
 export function createProviderBackedModelAdapter(options: ProviderBackedModelAdapterOptions): ModelAdapter {
-  const credentialResolver = options.credentialResolver ?? new EnvCredentialResolver();
+  const credentialResolver = options.credentialResolver ?? createDefaultCredentialResolver();
   const status = inspectProviderRuntimeAvailability(options.provider, credentialResolver);
 
   if (!status.enabled || !status.credentialOk) {
@@ -107,7 +110,7 @@ export function createProviderBackedModelAdapter(options: ProviderBackedModelAda
 
 export function inspectProviderRuntimeAvailability(
   provider: ModelProviderSetting,
-  credentialResolver: CredentialResolver = new EnvCredentialResolver()
+  credentialResolver: CredentialResolver = createDefaultCredentialResolver()
 ): ProviderRuntimeAvailability {
   const adapterKind = resolveProviderAdapterKind(provider);
 
@@ -140,7 +143,10 @@ export function inspectProviderRuntimeAvailability(
     enabled: true,
     adapterKind,
     credentialOk: credential.ok,
+    credentialSource: credential.source,
+    credentialName: credential.envName ?? credential.targetName,
     credentialEnvName: credential.envName,
+    credentialTargetName: credential.targetName,
     reason: credential.ok ? undefined : credential.reason
   };
 }
@@ -171,8 +177,8 @@ function buildUnavailableReason(
 
   return enabled
     .map((provider) => {
-      const envHint = provider.credentialEnvName ? ` (${provider.credentialEnvName})` : "";
-      return `${provider.providerId}: ${provider.reason ?? "provider is not runnable"}${envHint}`;
+      const credentialHint = provider.credentialName ? ` (${provider.credentialName})` : "";
+      return `${provider.providerId}: ${provider.reason ?? "provider is not runnable"}${credentialHint}`;
     })
     .join("; ");
 }

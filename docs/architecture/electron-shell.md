@@ -7,38 +7,56 @@ The Electron shell is the first user-facing desktop surface for BOSS Agent.
 It presents the operational workbench for the Boss:
 
 - employee area and role status
+- Boss/user approval authority shown separately from employee listings
+- employee creation through Boss-direct and HR-draft paths
+- per-employee model configuration
 - Boss command intake
 - staged task plan and timeline
+- persisted workspace views for task history, organization governance, and artifact delivery
 - approval review
 - provider summary
-- provider configuration for URL/model/env-var key reference
+- provider configuration for URL/model/env-var key reference, with existing `wincred://...` references preserved
 - artifact list
 - runtime event stream
 - English and Chinese UI switching
+- Chinese native application menu labels
 
 ## Boundary
 
 In scope:
 
 - Electron main process and preload bridge
+- Chinese Electron native menu setup in the main process
 - React + Vite renderer
 - app-level SQLite initialization for registry and task-run databases
 - read-only workspace snapshot IPC for employee profiles, provider settings, and task-run summaries
-- provider settings update IPC for enablement, base URL, default model, and env-var key reference
-- persisted command submission through deterministic `ceoPlanner`, `CEOOrchestrator`, fake model runners, in-memory tools, and `SQLiteTaskRunStore`
-- optional persisted command submission through enabled registry model providers when `BOSS_DESKTOP_USE_LIVE_PROVIDER=1`
+- provider settings update IPC for enablement, base URL, default model, env-var key reference, and preservation of existing `wincred://...` references
+- session-level live provider execution status/toggle IPC with provider readiness checks
+- employee creation IPC for Boss-direct active employees and HR-created draft proposals
+- per-employee model update IPC for persisted model provider/model name settings
+- persisted command submission through model-backed CEO planning, `CEOOrchestrator`, provider-backed employee execution, in-memory tools, and `SQLiteTaskRunStore`
+- required model-provider execution for desktop task runs; missing provider configuration, unavailable credentials, invalid model plans, or provider request failures are surfaced as user-visible errors instead of using offline scripted fallback
+- live CEO plan drafting through the selected provider, with per-employee provider/model preferences used for assigned work-item execution
 - persisted approval resume/reject through `CEOOrchestrator.resumeAfterApproval()`
 - local UI state for panel switching, stage selection, and language switching
+- read-only persisted workspace view switching for task history, organization chart, HR proposal governance status, approval review, task timeline, and artifact delivery
+- Employee Area listing and management controls that exclude Boss from employee records
+- custom application icon generation and packaged icon inclusion
+- original BOSS Agent iconography only; reference product icons, logos, and mascots are not copied
 - production build through Vite plus Electron TypeScript compile
 - Electron smoke capture for desktop, Chinese locale, interaction, and mobile responsive states
+- unsigned Windows unpacked EXE packaging through Electron Builder with `app.asar`
+- `asarUnpack` for `dist-desktop-runtime` because the desktop task runtime dynamically imports compiled backend modules
+- packaged EXE smoke coverage for renderer load, preload bridge availability, packaged runtime info, default role labels, provider seed loading, Chinese native menu labels, and packaged resource paths
+- release manifest generation for unsigned Windows artifacts, hashes, build metadata, and required `app.asar` entries
 
 Out of scope:
 
 - storing raw API keys
-- in-app toggling of `BOSS_DESKTOP_USE_LIVE_PROVIDER`
+- persisted live-provider enablement by default
 - executing real command approvals
-- Windows installer packaging
-- live provider-backed execution by default
+- release signing, auto-update, and installer publishing
+- executing desktop task runs without a runnable model provider
 
 ## Files
 
@@ -50,13 +68,21 @@ Out of scope:
 - `src/renderer/data.ts`
 - `src/renderer/styles.css`
 - `scripts/smoke-desktop-task-runtime.ts`
+- `scripts/generate-app-icon.cjs`
+- `scripts/smoke-electron-runtime.cjs`
 - `scripts/smoke-electron-shell.cjs`
+- `scripts/smoke-packaged-electron.cjs`
+- `scripts/smoke-win-installer-artifact.cjs`
+- `scripts/generate-release-manifest.cjs`
+- `assets/app-icon.ico`
+- `assets/app-icon.png`
 - `docs/assets/electron-shell-concept.png`
 - `docs/assets/electron-shell-electron-desktop.png`
 - `docs/assets/electron-shell-electron-zh.png`
 - `docs/assets/electron-shell-electron-interaction.png`
 - `docs/assets/electron-shell-electron-mobile.png`
 - `docs/assets/electron-shell-electron-provider-config.png`
+- `docs/assets/electron-shell-electron-workspace-screens.png`
 
 ## Commands
 
@@ -84,6 +110,30 @@ Run the Electron shell smoke:
 npm.cmd run smoke:electron-shell
 ```
 
+Check the Electron runtime version and `node:sqlite` availability:
+
+```bash
+npm.cmd run smoke:electron-runtime
+```
+
+Build the unpacked Windows app and run packaged EXE smoke verification:
+
+```bash
+npm.cmd run package:win:dir
+```
+
+The unpacked executable is emitted at `out/win-unpacked/BOSS Agent.exe`.
+
+Build the unsigned Windows NSIS installer, run packaged-app plus installer-artifact smoke verification, and write the release manifest:
+
+```bash
+npm.cmd run package:win
+```
+
+The installer is emitted at `out/BOSS-Agent-Setup-0.1.0.exe`, `scripts/smoke-win-installer-artifact.cjs` writes `out/BOSS-Agent-Setup-0.1.0.exe.sha256`, and `scripts/generate-release-manifest.cjs` writes `out/release-manifest.json`.
+
+On Windows, Electron Builder can intermittently fail while renaming `out/win-unpacked.tmp` to `out/win-unpacked`. The packaging wrapper handles that case for both unpacked and installer builds by finishing the unpacked fallback and, for `package:win`, building the NSIS installer from `--prepackaged out/win-unpacked`.
+
 ## Verification
 
 The Electron smoke test:
@@ -91,13 +141,25 @@ The Electron smoke test:
 - loads `dist/index.html` through Electron
 - asserts the task plan and approvals are rendered
 - switches to Chinese and verifies Chinese labels
+- verifies Boss is not listed as an employee
+- verifies employee model editing and HR draft creation through a mock preload snapshot
 - submits a command and resolves an approval
+- switches through persisted workspace History, Organization, and Delivery screens with a mock preload snapshot
 - switches to the provider panel
 - verifies provider configuration controls through a mock preload snapshot
+- verifies the Provider panel live execution readiness status and session toggle
 - checks mobile width has no horizontal overflow
 - writes screenshots to `docs/assets`
 
 The smoke test is intentionally separate from core `npm.cmd run verify` so backend deterministic verification stays fast.
+
+The packaged EXE smoke test starts the unpacked Windows executable with a temporary user data directory and the hidden `--boss-agent-smoke-packaged` flag. The app loads the renderer through packaged `app.asar`, exercises the preload bridge, initializes the desktop SQLite snapshot from packaged resources, verifies `app.asar`, verifies the unpacked desktop runtime entry point, verifies the packaged application icon asset, verifies default role display names, and exits without showing the main window.
+
+The same packaged EXE smoke path verifies the native Electron menu top-level labels are Chinese: `文件`, `编辑`, `视图`, `窗口`, and `帮助`.
+
+The installer artifact smoke test does not install the app. It checks that the NSIS installer exists, validates the PE headers, enforces a minimum artifact size, and writes a SHA256 checksum file next to the installer.
+
+The release manifest step does not sign or publish the app. It verifies the installer checksum, verifies required `app.asar` entries, records Git/build metadata, and records SHA256 hashes for the installer, blockmap, checksum file, unpacked executable, `app.asar`, and unpacked desktop runtime probe.
 
 The desktop workspace smoke test initializes temporary registry/task-run SQLite files and verifies the snapshot bridge data shape:
 
@@ -105,10 +167,10 @@ The desktop workspace smoke test initializes temporary registry/task-run SQLite 
 npm.cmd run smoke:desktop-workspace
 ```
 
-The desktop task runtime smoke test starts a persisted task run, verifies it pauses on `command.request`, approves it, and verifies the completed state is saved back to SQLite:
+The desktop task runtime smoke test first verifies that task submission fails when model execution is not enabled. It then enables a temporary local OpenAI-compatible provider, starts a persisted task run, verifies it pauses on `command.request` only when the model explicitly requests the command tool, approves it, and verifies the completed state is saved back to SQLite:
 
 ```bash
 npm.cmd run smoke:desktop-task-runtime
 ```
 
-The same smoke also enables a temporary local OpenAI-compatible provider in the registry and verifies the desktop runtime uses provider-backed execution when `BOSS_DESKTOP_USE_LIVE_PROVIDER=1`.
+The same smoke verifies provider-backed CEO planning, employee execution through assigned employees' configured model names, ordinary implementation completion without command approval, direct CEO greeting response, environment-enabled model execution, and the session-level live execution toggle.

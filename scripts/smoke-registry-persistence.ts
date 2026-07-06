@@ -42,6 +42,10 @@ try {
     risks: ["May request command execution", "May request workspace writes"]
   });
   const approvedEmployee = approveAgentProposal(proposal);
+  assert(
+    approvedEmployee.modelProviderId === "openai" && approvedEmployee.modelName === "gpt-4.1",
+    "Approved HR-created employees should carry default model configuration."
+  );
   secondStore.saveEmployeeProfile(approvedEmployee);
 
   const updatedSettings = {
@@ -57,7 +61,7 @@ try {
     enabled: true,
     baseUrl: "https://api.openai.com/v1",
     apiKeyEnvName: "OPENAI_API_KEY",
-    apiKeyRef: "windows-credential://boss-agent/openai"
+    apiKeyRef: "wincred://boss-agent/openai"
   });
   secondStore.saveModelProvider({
     providerId: "custom_openai_compatible",
@@ -80,7 +84,7 @@ try {
   assert(finalSnapshot.runtimeSettings.maxConcurrentWorkItems === 3, "Updated runtime settings should persist.");
   assert(
     finalSnapshot.modelProviders.some(
-      (provider) => provider.providerId === "openai" && provider.enabled && provider.apiKeyRef === "windows-credential://boss-agent/openai"
+      (provider) => provider.providerId === "openai" && provider.enabled && provider.apiKeyRef === "wincred://boss-agent/openai"
     ),
     "Updated OpenAI provider reference should persist without storing a raw key."
   );

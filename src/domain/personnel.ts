@@ -51,6 +51,8 @@ export interface EmployeeAgentProfile {
   prompt: string;
   capabilities: CapabilityBinding;
   riskPolicy: RiskPolicy;
+  modelProviderId?: string;
+  modelName?: string;
   status: "draft" | "active" | "disabled";
   createdBy: "system" | "hr" | "boss";
   approvedBy?: "boss";

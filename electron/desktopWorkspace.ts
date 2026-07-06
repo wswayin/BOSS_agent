@@ -1,10 +1,12 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { spawnSync } from "node:child_process";
 
 export interface DesktopWorkspaceOptions {
   dbDir: string;
   projectRoot: string;
+  liveProviderExecutionSessionEnabled?: boolean;
   now?: () => string;
 }
 
@@ -12,6 +14,7 @@ export interface DesktopWorkspaceSnapshot {
   registryDbPath: string;
   taskRunDbPath: string;
   liveProviderExecutionEnabled: boolean;
+  liveProviderExecutionStatus: DesktopLiveProviderExecutionStatus;
   company: CompanyProfile;
   roleTemplates: RoleTemplate[];
   employeeProfiles: EmployeeProfile[];
@@ -28,6 +31,41 @@ export interface DesktopModelProviderUpdate {
   baseUrl?: string;
   defaultModel?: string;
   apiKeyEnvName?: string;
+}
+
+export interface DesktopEmployeeCreateInput {
+  displayName: string;
+  roleTemplateId: string;
+  createdBy: "boss" | "hr";
+  modelProviderId?: string;
+  modelName?: string;
+}
+
+export interface DesktopEmployeeModelUpdate {
+  employeeId: string;
+  modelProviderId?: string;
+  modelName?: string;
+}
+
+export interface DesktopLiveProviderExecutionUpdate {
+  enabled: boolean;
+}
+
+export interface DesktopLiveProviderExecutionStatus {
+  enabled: boolean;
+  source: "environment" | "session" | "off";
+  environmentEnabled: boolean;
+  sessionEnabled: boolean;
+  envFlagName: "BOSS_DESKTOP_USE_LIVE_PROVIDER";
+  modelProviderEnvName: "BOSS_DESKTOP_MODEL_PROVIDER_ID";
+  timeoutEnvName: "BOSS_DESKTOP_LIVE_PROVIDER_TIMEOUT_MS";
+  preferredProviderId?: string;
+  timeoutMs: number;
+  enabledProviderCount: number;
+  readyProviderCount: number;
+  selectedProviderId?: string;
+  selectedProviderReady: boolean;
+  blockingReason?: string;
 }
 
 interface RegistrySeed {
@@ -88,6 +126,8 @@ interface EmployeeProfile {
   prompt: string;
   capabilities: CapabilityBinding;
   riskPolicy: RiskPolicy;
+  modelProviderId?: string;
+  modelName?: string;
   status: "draft" | "active" | "disabled";
   createdBy: "system" | "hr" | "boss";
   approvedBy?: "boss";
@@ -110,7 +150,10 @@ export interface ModelProviderSetting {
   apiKeyEnvName?: string;
   apiKeyRef?: string;
   adapterKind?: "openai_compatible" | "claude_messages";
+  credentialSource?: "env" | "wincred";
+  credentialName?: string;
   credentialEnvName?: string;
+  credentialTargetName?: string;
   credentialAvailable?: boolean;
 }
 
@@ -230,14 +273,13 @@ export function createDesktopWorkspaceSnapshot(options: DesktopWorkspaceOptions)
 
   try {
     registry.syncSeed(seed);
-    return {
+    return buildDesktopWorkspaceSnapshot({
       registryDbPath,
       taskRunDbPath,
-      liveProviderExecutionEnabled: isTruthyEnv(process.env.BOSS_DESKTOP_USE_LIVE_PROVIDER),
-      ...registry.loadSnapshot(),
-      taskRuns: taskRuns.listTaskRuns(),
-      activeTaskRun: taskRuns.loadActiveTaskRun()
-    };
+      registry,
+      taskRuns,
+      liveProviderExecutionSessionEnabled: options.liveProviderExecutionSessionEnabled
+    });
   } finally {
     registry.close();
     taskRuns.close();
@@ -259,18 +301,97 @@ export function updateDesktopModelProvider(
     registry.syncSeed(seed);
     registry.updateModelProvider(options.provider);
 
-    return {
+    return buildDesktopWorkspaceSnapshot({
       registryDbPath,
       taskRunDbPath,
-      liveProviderExecutionEnabled: isTruthyEnv(process.env.BOSS_DESKTOP_USE_LIVE_PROVIDER),
-      ...registry.loadSnapshot(),
-      taskRuns: taskRuns.listTaskRuns(),
-      activeTaskRun: taskRuns.loadActiveTaskRun()
-    };
+      registry,
+      taskRuns,
+      liveProviderExecutionSessionEnabled: options.liveProviderExecutionSessionEnabled
+    });
   } finally {
     registry.close();
     taskRuns.close();
   }
+}
+
+export function createDesktopEmployee(
+  options: DesktopWorkspaceOptions & { employee: DesktopEmployeeCreateInput }
+): DesktopWorkspaceSnapshot {
+  mkdirSync(options.dbDir, { recursive: true });
+
+  const registryDbPath = path.join(options.dbDir, "registry.sqlite");
+  const taskRunDbPath = path.join(options.dbDir, "task-runs.sqlite");
+  const seed = readRegistrySeed(options.projectRoot);
+  const registry = new DesktopRegistryDatabase(registryDbPath, options.now);
+  const taskRuns = new DesktopTaskRunDatabase(taskRunDbPath);
+
+  try {
+    registry.syncSeed(seed);
+    registry.createEmployee(options.employee);
+
+    return buildDesktopWorkspaceSnapshot({
+      registryDbPath,
+      taskRunDbPath,
+      registry,
+      taskRuns,
+      liveProviderExecutionSessionEnabled: options.liveProviderExecutionSessionEnabled
+    });
+  } finally {
+    registry.close();
+    taskRuns.close();
+  }
+}
+
+export function updateDesktopEmployeeModel(
+  options: DesktopWorkspaceOptions & { employee: DesktopEmployeeModelUpdate }
+): DesktopWorkspaceSnapshot {
+  mkdirSync(options.dbDir, { recursive: true });
+
+  const registryDbPath = path.join(options.dbDir, "registry.sqlite");
+  const taskRunDbPath = path.join(options.dbDir, "task-runs.sqlite");
+  const seed = readRegistrySeed(options.projectRoot);
+  const registry = new DesktopRegistryDatabase(registryDbPath, options.now);
+  const taskRuns = new DesktopTaskRunDatabase(taskRunDbPath);
+
+  try {
+    registry.syncSeed(seed);
+    registry.updateEmployeeModel(options.employee);
+
+    return buildDesktopWorkspaceSnapshot({
+      registryDbPath,
+      taskRunDbPath,
+      registry,
+      taskRuns,
+      liveProviderExecutionSessionEnabled: options.liveProviderExecutionSessionEnabled
+    });
+  } finally {
+    registry.close();
+    taskRuns.close();
+  }
+}
+
+function buildDesktopWorkspaceSnapshot(options: {
+  registryDbPath: string;
+  taskRunDbPath: string;
+  registry: DesktopRegistryDatabase;
+  taskRuns: DesktopTaskRunDatabase;
+  liveProviderExecutionSessionEnabled?: boolean;
+}): DesktopWorkspaceSnapshot {
+  const registrySnapshot = options.registry.loadSnapshot();
+  const liveProviderExecutionStatus = createDesktopLiveProviderExecutionStatus(
+    registrySnapshot.modelProviders,
+    options.liveProviderExecutionSessionEnabled
+  );
+
+  return {
+    registryDbPath: options.registryDbPath,
+    taskRunDbPath: options.taskRunDbPath,
+    liveProviderExecutionEnabled: liveProviderExecutionStatus.enabled,
+    liveProviderExecutionStatus,
+    ...registrySnapshot,
+    taskRuns: options.taskRuns.listTaskRuns(),
+    activeTaskRun: options.taskRuns.loadActiveTaskRun()
+  };
 }
 
 function readRegistrySeed(projectRoot: string): RegistrySeed {
@@ -303,13 +424,14 @@ class DesktopRegistryDatabase {
     const runtimeSettings = this.loadRuntimeSettings() ?? createDefaultRuntimeSettings();
     const modelProviders = this.listModelProviders();
     const providersToSave = modelProviders.length > 0 ? modelProviders : createDefaultModelProviders();
+    const defaultModel = defaultEmployeeModel(providersToSave);
 
     this.transaction(() => {
       this.saveCompanyProfile(company);
 
       for (const roleTemplate of seed.roleTemplates) {
         this.saveRoleTemplate(roleTemplate);
-        this.saveDefaultEmployeeProfile(roleTemplate);
+        this.saveDefaultEmployeeProfile(roleTemplate, defaultModel);
       }
 
       this.saveRuntimeSettings(runtimeSettings);
@@ -322,7 +444,12 @@ class DesktopRegistryDatabase {
 
   loadSnapshot(): Omit<
     DesktopWorkspaceSnapshot,
-    "registryDbPath" | "taskRunDbPath" | "liveProviderExecutionEnabled" | "taskRuns" | "activeTaskRun"
+    | "registryDbPath"
+    | "taskRunDbPath"
+    | "liveProviderExecutionEnabled"
+    | "liveProviderExecutionStatus"
+    | "taskRuns"
+    | "activeTaskRun"
   > {
     const company = this.loadCompanyProfile();
     const runtimeSettings = this.loadRuntimeSettings();
@@ -350,15 +477,15 @@ class DesktopRegistryDatabase {
     }
 
     const existing = this.listModelProviders().find((provider) => provider.providerId === input.providerId);
-    const apiKeyEnvName = normalizedOptional(input.apiKeyEnvName ?? existing?.apiKeyEnvName ?? existing?.apiKeyRef);
+    const credential = resolveUpdatedCredentialReference(input.apiKeyEnvName, existing);
     const provider: ModelProviderSetting = {
       providerId: input.providerId,
       displayName: normalizedOptional(input.displayName) ?? existing?.displayName ?? input.providerId,
       enabled: input.enabled,
       baseUrl: normalizedOptional(input.baseUrl),
       defaultModel: normalizedOptional(input.defaultModel),
-      apiKeyEnvName,
-      apiKeyRef: apiKeyEnvName ? `env://${stripEnvPrefix(apiKeyEnvName)}` : undefined
+      apiKeyEnvName: credential.apiKeyEnvName,
+      apiKeyRef: credential.apiKeyRef
     };
 
     if (!provider.baseUrl && existing?.baseUrl) {
@@ -369,6 +496,54 @@ class DesktopRegistryDatabase {
     }
 
     this.saveModelProvider(provider);
+  }
+
+  createEmployee(input: DesktopEmployeeCreateInput): void {
+    const displayName = normalizedOptional(input.displayName);
+    if (!displayName) {
+      throw new Error("Employee display name is required.");
+    }
+
+    const roleTemplate = this.loadRoleTemplate(input.roleTemplateId);
+    if (!roleTemplate) {
+      throw new Error(`Employee role template is not available: ${input.roleTemplateId}`);
+    }
+
+    const model = normalizeEmployeeModel(input, defaultEmployeeModel(this.listModelProviders()));
+    const employeeProfile: EmployeeProfile = {
+      id: uniqueEmployeeId(displayName),
+      roleTemplateId: roleTemplate.id,
+      displayName,
+      prompt: roleTemplate.mission,
+      capabilities: roleTemplate.defaultCapabilities,
+      riskPolicy: roleTemplate.riskPolicy,
+      modelProviderId: model.modelProviderId,
+      modelName: model.modelName,
+      status: input.createdBy === "boss" ? "active" : "draft",
+      createdBy: input.createdBy,
+      approvedBy: input.createdBy === "boss" ? "boss" : undefined
+    };
+
+    this.saveEmployeeProfile(employeeProfile);
+  }
+
+  updateEmployeeModel(input: DesktopEmployeeModelUpdate): void {
+    const employeeId = normalizedOptional(input.employeeId);
+    if (!employeeId) {
+      throw new Error("Employee id is required.");
+    }
+
+    const employeeProfile = this.loadEmployeeProfile(employeeId);
+    if (!employeeProfile) {
+      throw new Error(`Employee not found: ${employeeId}`);
+    }
+
+    const model = normalizeEmployeeModel(input, defaultEmployeeModel(this.listModelProviders()));
+    this.saveEmployeeProfile({
+      ...employeeProfile,
+      modelProviderId: model.modelProviderId,
+      modelName: model.modelName
+    });
   }
 
   private saveCompanyProfile(company: CompanyProfile): void {
@@ -476,7 +651,18 @@ class DesktopRegistryDatabase {
     return rows.map((row) => JSON.parse(row.value) as RoleTemplate);
   }
 
-  private saveDefaultEmployeeProfile(roleTemplate: RoleTemplate): void {
+  private loadRoleTemplate(roleTemplateId: string): RoleTemplate | undefined {
+    const row = this.db
+      .prepare("SELECT role_template_json AS value FROM role_templates WHERE role_template_id = ?")
+      .get(roleTemplateId) as JsonRow | undefined;
+
+    return row ? (JSON.parse(row.value) as RoleTemplate) : undefined;
+  }
+
+  private saveDefaultEmployeeProfile(
+    roleTemplate: RoleTemplate,
+    model: Pick<EmployeeProfile, "modelProviderId" | "modelName">
+  ): void {
     const employeeId = `${roleTemplate.id}_default`;
     const existing = this.loadEmployeeProfile(employeeId);
 
@@ -491,6 +677,8 @@ class DesktopRegistryDatabase {
       prompt: roleTemplate.mission,
       capabilities: roleTemplate.defaultCapabilities,
       riskPolicy: roleTemplate.riskPolicy,
+      modelProviderId: existing?.modelProviderId ?? model.modelProviderId,
+      modelName: existing?.modelName ?? model.modelName,
       status: existing?.status ?? "active",
       createdBy: "system",
       approvedBy: "boss"
@@ -916,15 +1104,157 @@ function createDefaultModelProviders(): ModelProviderSetting[] {
   ];
 }
 
+function defaultEmployeeModel(providers: ModelProviderSetting[]): Pick<EmployeeProfile, "modelProviderId" | "modelName"> {
+  const provider = providers.find((candidate) => candidate.providerId === "openai") ?? providers[0];
+
+  return {
+    modelProviderId: provider?.providerId ?? "openai",
+    modelName: provider?.defaultModel ?? "gpt-4.1"
+  };
+}
+
+function normalizeEmployeeModel(
+  input: { modelProviderId?: string; modelName?: string },
+  fallback: Pick<EmployeeProfile, "modelProviderId" | "modelName">
+): Pick<EmployeeProfile, "modelProviderId" | "modelName"> {
+  return {
+    modelProviderId: normalizedOptional(input.modelProviderId) ?? fallback.modelProviderId,
+    modelName: normalizedOptional(input.modelName) ?? fallback.modelName
+  };
+}
+
+function uniqueEmployeeId(displayName: string): string {
+  const suffix = safeId(displayName).slice(0, 48) || "employee";
+  return `employee_${suffix}_${Date.now().toString(36)}`;
+}
+
+function safeId(value: string): string {
+  return value
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+}
+
+function resolveUpdatedCredentialReference(
+  inputApiKeyEnvName: string | undefined,
+  existing: ModelProviderSetting | undefined
+): Pick<ModelProviderSetting, "apiKeyEnvName" | "apiKeyRef"> {
+  const inputEnvName = normalizedOptional(inputApiKeyEnvName);
+  if (inputEnvName) {
+    const normalizedEnvName = stripEnvPrefix(inputEnvName);
+    return {
+      apiKeyEnvName: normalizedEnvName,
+      apiKeyRef: `env://${normalizedEnvName}`
+    };
+  }
+
+  if (existing?.apiKeyEnvName) {
+    const normalizedEnvName = stripEnvPrefix(existing.apiKeyEnvName);
+    return {
+      apiKeyEnvName: normalizedEnvName,
+      apiKeyRef: `env://${normalizedEnvName}`
+    };
+  }
+
+  if (existing?.apiKeyRef) {
+    return {
+      apiKeyRef: existing.apiKeyRef
+    };
+  }
+
+  return {};
+}
+
 function withProviderRuntimeStatus(provider: ModelProviderSetting): ModelProviderSetting {
-  const credentialEnvName = normalizedOptional(provider.apiKeyEnvName ?? provider.apiKeyRef);
+  const credential = providerCredentialStatus(provider);
 
   return {
     ...provider,
     adapterKind: providerAdapterKind(provider),
-    credentialEnvName: credentialEnvName ? stripEnvPrefix(credentialEnvName) : undefined,
-    credentialAvailable: credentialEnvName ? Boolean(process.env[stripEnvPrefix(credentialEnvName)]) : false
+    credentialSource: credential.source,
+    credentialName: credential.name,
+    credentialEnvName: credential.source === "env" ? credential.name : undefined,
+    credentialTargetName: credential.source === "wincred" ? credential.name : undefined,
+    credentialAvailable: credential.available
   };
+}
+
+function createDesktopLiveProviderExecutionStatus(
+  providers: ModelProviderSetting[],
+  liveProviderExecutionSessionEnabled = false
+): DesktopLiveProviderExecutionStatus {
+  const environmentEnabled = isTruthyEnv(process.env.BOSS_DESKTOP_USE_LIVE_PROVIDER);
+  const sessionEnabled = liveProviderExecutionSessionEnabled;
+  const enabled = environmentEnabled || sessionEnabled;
+  const preferredProviderId = normalizedOptional(process.env.BOSS_DESKTOP_MODEL_PROVIDER_ID);
+  const enabledProviders = providers.filter((provider) => provider.enabled);
+  const readyProviders = providers.filter(isProviderReadyForLiveExecution);
+  const selectedProvider = preferredProviderId
+    ? providers.find((provider) => provider.providerId === preferredProviderId)
+    : readyProviders[0] ?? enabledProviders[0] ?? providers[0];
+  const selectedProviderReady = selectedProvider ? isProviderReadyForLiveExecution(selectedProvider) : false;
+
+  return {
+    enabled,
+    source: environmentEnabled ? "environment" : sessionEnabled ? "session" : "off",
+    environmentEnabled,
+    sessionEnabled,
+    envFlagName: "BOSS_DESKTOP_USE_LIVE_PROVIDER",
+    modelProviderEnvName: "BOSS_DESKTOP_MODEL_PROVIDER_ID",
+    timeoutEnvName: "BOSS_DESKTOP_LIVE_PROVIDER_TIMEOUT_MS",
+    preferredProviderId,
+    timeoutMs: parseOptionalPositiveInteger(process.env.BOSS_DESKTOP_LIVE_PROVIDER_TIMEOUT_MS, 30_000),
+    enabledProviderCount: enabledProviders.length,
+    readyProviderCount: readyProviders.length,
+    selectedProviderId: selectedProvider?.providerId,
+    selectedProviderReady,
+    blockingReason: selectedProviderReady
+      ? undefined
+      : liveProviderBlockingReason(providers, selectedProvider, preferredProviderId)
+  };
+}
+
+function isProviderReadyForLiveExecution(provider: ModelProviderSetting): boolean {
+  return Boolean(provider.enabled && provider.defaultModel?.trim() && provider.credentialName && provider.credentialAvailable);
+}
+
+function liveProviderBlockingReason(
+  providers: ModelProviderSetting[],
+  selectedProvider: ModelProviderSetting | undefined,
+  preferredProviderId: string | undefined
+): string {
+  if (preferredProviderId && !selectedProvider) {
+    return `Preferred provider is not configured: ${preferredProviderId}.`;
+  }
+  if (providers.length === 0) {
+    return "No model providers are configured.";
+  }
+  if (!selectedProvider) {
+    return "No model provider is selected.";
+  }
+  if (!selectedProvider.enabled) {
+    return "Selected provider is disabled.";
+  }
+  if (!selectedProvider.defaultModel?.trim()) {
+    return "Selected provider default model is not configured.";
+  }
+
+  const credentialEnvName = normalizedOptional(
+    selectedProvider.credentialName ?? selectedProvider.credentialEnvName ?? selectedProvider.apiKeyEnvName ?? selectedProvider.apiKeyRef
+  );
+  if (!credentialEnvName) {
+    return "Selected provider needs an API-key environment variable or Windows Credential Manager target.";
+  }
+  if (!selectedProvider.credentialAvailable) {
+    if (selectedProvider.credentialSource === "wincred") {
+      return `Windows Credential Manager target ${credentialEnvName} is not available.`;
+    }
+    return `Environment variable ${stripEnvPrefix(credentialEnvName)} is not set.`;
+  }
+
+  return "Selected provider is not runnable.";
 }
 
 function stripProviderRuntimeStatus(provider: ModelProviderSetting): ModelProviderSetting {
@@ -953,6 +1283,114 @@ function stripEnvPrefix(value: string): string {
   return value.startsWith("env://") ? value.slice("env://".length) : value;
 }
 
+function stripWinCredPrefix(value: string): string {
+  return value.startsWith("wincred://") ? decodeURIComponent(value.slice("wincred://".length)) : value;
+}
+
+function providerCredentialStatus(provider: ModelProviderSetting): {
+  source?: "env" | "wincred";
+  name?: string;
+  available: boolean;
+} {
+  const envName = normalizedOptional(provider.apiKeyEnvName ?? (provider.apiKeyRef?.startsWith("env://") ? provider.apiKeyRef : undefined));
+  if (envName) {
+    const normalizedEnvName = stripEnvPrefix(envName);
+    return {
+      source: "env",
+      name: normalizedEnvName,
+      available: Boolean(process.env[normalizedEnvName])
+    };
+  }
+
+  const winCredTarget = normalizedOptional(provider.apiKeyRef?.startsWith("wincred://") ? provider.apiKeyRef : undefined);
+  if (winCredTarget) {
+    const normalizedTarget = stripWinCredPrefix(winCredTarget);
+    return {
+      source: "wincred",
+      name: normalizedTarget,
+      available: isWindowsCredentialAvailable(normalizedTarget)
+    };
+  }
+
+  return {
+    available: false
+  };
+}
+
+function isWindowsCredentialAvailable(targetName: string): boolean {
+  if (process.platform !== "win32") {
+    return false;
+  }
+
+  const result = spawnSync(
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-Command",
+      windowsCredentialAvailabilityScript()
+    ],
+    {
+      encoding: "utf8",
+      input: targetName,
+      timeout: 5_000,
+      windowsHide: true
+    }
+  );
+
+  return result.status === 0 && result.stdout.trim() === "1";
+}
+
+function windowsCredentialAvailabilityScript(): string {
+  return `
+$target = [Console]::In.ReadToEnd().Trim()
+if ([string]::IsNullOrWhiteSpace($target)) { exit 2 }
+
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+
+public static class BossAgentCredentialChecker
+{
+    [DllImport("Advapi32.dll", EntryPoint = "CredReadW", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool CredRead(string target, UInt32 type, UInt32 reservedFlag, out IntPtr credentialPtr);
+
+    [DllImport("Advapi32.dll", EntryPoint = "CredFree", SetLastError = true)]
+    public static extern void CredFree(IntPtr buffer);
+
+    public static bool HasGeneric(string target)
+    {
+        IntPtr credentialPtr;
+        if (!CredRead(target, 1, 0, out credentialPtr))
+        {
+            return false;
+        }
+
+        CredFree(credentialPtr);
+        return true;
+    }
+}
+"@
+
+if ([BossAgentCredentialChecker]::HasGeneric($target)) {
+  [Console]::Out.Write("1")
+} else {
+  [Console]::Out.Write("0")
+}
+`;
+}
+
 function isTruthyEnv(value: string | undefined): boolean {
   return value ? ["1", "true", "yes", "on"].includes(value.trim().toLowerCase()) : false;
+}
+
+function parseOptionalPositiveInteger(value: string | undefined, fallback: number): number {
+  if (!value) {
+    return fallback;
+  }
+
+  const parsed = Number.parseInt(value, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }

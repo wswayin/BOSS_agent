@@ -8,7 +8,7 @@ The implemented adapters are:
 
 - `OpenAICompatibleModelAdapter`, which targets Chat Completions-compatible HTTP gateways through an injected transport.
 - `ClaudeMessagesModelAdapter`, which targets Anthropic Claude Messages API shape through the same injected transport.
-- `providerRuntime`, which selects an enabled registry provider, checks env-var credential availability, and creates the matching adapter.
+- `providerRuntime`, which selects an enabled registry provider, checks env-var or Windows Credential Manager credential availability, and creates the matching adapter.
 
 ## Boundary
 

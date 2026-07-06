@@ -64,6 +64,10 @@ const completionOrchestrator = new CEOOrchestrator({
 const completionResult = await completionOrchestrator.runPlan(completionPlan);
 assert(completionResult.status === "completed", "Completion plan should finish.");
 assert(
+  completionResult.events.some((event) => event.type === "ceo.plan_created"),
+  "Completion plan should emit CEO plan-created event."
+);
+assert(
   completionResult.events.some((event) => event.type === "stage.completed" && event.stageId === "stage_delivery"),
   "Completion plan should complete the delivery stage."
 );

@@ -13,6 +13,8 @@ export interface CreateAgentProposalInput {
   prompt: string;
   capabilities?: Partial<CapabilityBinding>;
   riskPolicy?: Partial<RiskPolicy>;
+  modelProviderId?: string;
+  modelName?: string;
   rationale: string;
   expectedUseCases: string[];
   risks?: string[];
@@ -40,6 +42,8 @@ export function createAgentCreationProposal(input: CreateAgentProposalInput): Ag
     prompt: input.prompt,
     capabilities,
     riskPolicy,
+    modelProviderId: input.modelProviderId ?? "openai",
+    modelName: input.modelName ?? "gpt-4.1",
     createdBy: "hr"
   };
 

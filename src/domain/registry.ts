@@ -76,6 +76,8 @@ export function createDefaultEmployeeProfiles(roleTemplates: RoleTemplate[]): Em
     prompt: role.mission,
     capabilities: role.defaultCapabilities,
     riskPolicy: role.riskPolicy,
+    modelProviderId: "openai",
+    modelName: "gpt-4.1",
     status: "active",
     createdBy: "system",
     approvedBy: "boss"

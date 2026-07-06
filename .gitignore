@@ -3,6 +3,7 @@ dist/
 dist-electron/
 dist-desktop-runtime/
 out/
+out-current/
 build/
 .env
 .env.*

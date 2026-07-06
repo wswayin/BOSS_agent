@@ -15,6 +15,9 @@ export interface AgentNode {
   status: AgentStatus;
   summary: string;
   capabilities: string[];
+  createdBy: "system" | "hr" | "boss";
+  modelProviderId?: string;
+  modelName?: string;
 }
 
 export interface PlanItem {
@@ -86,6 +89,8 @@ export interface WorkspaceSnapshot {
     displayName: string;
     status: "draft" | "active" | "disabled";
     createdBy: "system" | "hr" | "boss";
+    modelProviderId?: string;
+    modelName?: string;
   }>;
   runtimeSettings: {
     defaultApprovalMode: "auto" | "audit";
@@ -103,10 +108,29 @@ export interface WorkspaceSnapshot {
     apiKeyEnvName?: string;
     apiKeyRef?: string;
     adapterKind?: "openai_compatible" | "claude_messages";
+    credentialSource?: "env" | "wincred";
+    credentialName?: string;
     credentialEnvName?: string;
+    credentialTargetName?: string;
     credentialAvailable?: boolean;
   }>;
   liveProviderExecutionEnabled?: boolean;
+  liveProviderExecutionStatus?: {
+    enabled: boolean;
+    source: "environment" | "session" | "off";
+    environmentEnabled: boolean;
+    sessionEnabled: boolean;
+    envFlagName: string;
+    modelProviderEnvName: string;
+    timeoutEnvName: string;
+    preferredProviderId?: string;
+    timeoutMs: number;
+    enabledProviderCount: number;
+    readyProviderCount: number;
+    selectedProviderId?: string;
+    selectedProviderReady: boolean;
+    blockingReason?: string;
+  };
   taskRuns: Array<{
     id: string;
     title: string;
@@ -196,7 +220,7 @@ export const copy = {
     activeEmployees: "Employees",
     taskRuns: "Task runs",
     providerSummary: "OpenAI-compatible gateway",
-    providerDetail: "Keys resolve from environment variables only. Live smoke remains opt-in.",
+    providerDetail: "Credentials resolve from env vars or preserved Windows Credential Manager references. Live smoke remains opt-in.",
     defaultCommand: "Build the Electron shell and keep approvals auditable.",
     status: {
       completed: "Completed",
@@ -214,6 +238,9 @@ export const copy = {
     eventLabels: {
       "provider.smoke.skipped": "provider.smoke.skipped",
       "provider.config.updated": "provider.config.updated",
+      "provider.live_execution.updated": "provider.live_execution.updated",
+      "employee.created": "employee.created",
+      "employee.model.updated": "employee.model.updated",
       "plan.created": "plan.created",
       "approval.requested": "approval.requested",
       "approval.resolved": "approval.resolved",
@@ -221,6 +248,7 @@ export const copy = {
       "boss.command.received": "boss.command.received",
       "desktop.persistence.loaded": "desktop.persistence.loaded",
       "desktop.persistence.failed": "desktop.persistence.failed",
+      "ceo.plan_created": "ceo.plan_created",
       "task_run.started": "task_run.started",
       "task_run.paused": "task_run.paused",
       "task_run.completed": "task_run.completed",
@@ -267,7 +295,7 @@ export const copy = {
     activeEmployees: "员工",
     taskRuns: "任务运行",
     providerSummary: "OpenAI 兼容网关",
-    providerDetail: "密钥只从环境变量读取。真实 provider smoke 仍需显式启用。",
+    providerDetail: "凭据可从环境变量或已保留的 Windows Credential Manager 引用读取。真实 provider smoke 仍需显式启用。",
     defaultCommand: "构建 Electron 桌面壳，并保持审批流程可审计。",
     status: {
       completed: "已完成",
@@ -285,6 +313,9 @@ export const copy = {
     eventLabels: {
       "provider.smoke.skipped": "Provider smoke 已跳过",
       "provider.config.updated": "Provider 配置已更新",
+      "provider.live_execution.updated": "Live 执行状态已更新",
+      "employee.created": "员工已创建",
+      "employee.model.updated": "员工模型已更新",
       "plan.created": "计划已创建",
       "approval.requested": "请求审批",
       "approval.resolved": "审批已完成",
@@ -292,6 +323,7 @@ export const copy = {
       "boss.command.received": "Boss 指令已接收",
       "desktop.persistence.loaded": "持久化已加载",
       "desktop.persistence.failed": "持久化加载失败",
+      "ceo.plan_created": "CEO 已生成计划",
       "task_run.started": "任务已开始",
       "task_run.paused": "任务已暂停",
       "task_run.completed": "任务已完成",
@@ -372,7 +404,6 @@ function localizeAgents(locale: Locale, snapshot?: WorkspaceSnapshot): AgentNode
 
   const values = {
     en: [
-      ["boss", "Boss", "User approval authority", "Owns approval for new employees, high-risk tools, and external delivery.", ["Approvals", "Scope", "Delivery"]],
       ["ceo", "CEO", "Coordinator", "Turns Boss goals into staged plans and dispatches specialist employees.", ["Planning", "Task board", "Escalation"]],
       ["product_manager", "Product Manager", "Requirements", "Clarifies scope, requirements, acceptance criteria, and risks.", ["Requirements", "Work items"]],
       ["developer", "Developer", "Implementation", "Builds artifacts and requests command execution through permissions.", ["Code", "Docs", "Commands"]],
@@ -380,7 +411,6 @@ function localizeAgents(locale: Locale, snapshot?: WorkspaceSnapshot): AgentNode
       ["hr", "HR", "Governance", "Creates proposals for new roles or capability changes; never activates directly.", ["Proposals", "Capabilities"]]
     ],
     zh: [
-      ["boss", "Boss", "用户审批权威", "负责审批新员工、高风险工具和外部交付。", ["审批", "范围", "交付"]],
       ["ceo", "CEO", "协调者", "把 Boss 目标转成阶段计划，并调度专业员工。", ["规划", "任务板", "升级"]],
       ["product_manager", "产品经理", "需求", "澄清范围、需求、验收标准和风险。", ["需求", "工作项"]],
       ["developer", "开发", "实现", "构建交付物，并通过权限系统请求命令执行。", ["代码", "文档", "命令"]],
@@ -388,7 +418,7 @@ function localizeAgents(locale: Locale, snapshot?: WorkspaceSnapshot): AgentNode
       ["hr", "HR", "治理", "为新角色或能力变更创建提案，但不会直接激活。", ["提案", "能力"]]
     ]
   }[locale];
-  const statuses: AgentStatus[] = ["active", "active", "active", "approval", "waiting", "active"];
+  const statuses: AgentStatus[] = ["active", "active", "approval", "waiting", "active"];
 
   return values.map(([id, name, role, summary, capabilities], index) => ({
     id: id as string,
@@ -396,7 +426,10 @@ function localizeAgents(locale: Locale, snapshot?: WorkspaceSnapshot): AgentNode
     role: role as string,
     status: statuses[index],
     summary: summary as string,
-    capabilities: capabilities as string[]
+    capabilities: capabilities as string[],
+    createdBy: "system",
+    modelProviderId: "openai",
+    modelName: "gpt-4.1"
   }));
 }
 
@@ -772,7 +805,7 @@ function eventTone(eventType: string): EventTone {
   if (eventType.includes("approval") || eventType.includes("paused") || eventType.includes("awaiting")) {
     return "warning";
   }
-  if (eventType.includes("completed") || eventType.includes("resolved")) {
+  if (eventType.includes("completed") || eventType.includes("resolved") || eventType === "ceo.plan_created") {
     return "success";
   }
   return "neutral";
@@ -785,6 +818,8 @@ function eventDetail(event: { type: string; [key: string]: unknown }): Localized
   const title = stringField(event.title);
   const reason = stringField(event.reason);
   const approved = typeof event.approved === "boolean" ? event.approved : undefined;
+  const stageCount = typeof event.stageCount === "number" ? event.stageCount : undefined;
+  const workItemCount = typeof event.workItemCount === "number" ? event.workItemCount : undefined;
   const toolCall = event.toolCall as { toolName?: unknown; reason?: unknown } | undefined;
   const toolName = typeof toolCall?.toolName === "string" ? toolCall.toolName : undefined;
 
@@ -795,6 +830,12 @@ function eventDetail(event: { type: string; [key: string]: unknown }): Localized
     return {
       en: `Task run started: ${title ?? ""}`.trim(),
       zh: `任务运行已开始：${title ?? ""}`.trim()
+    };
+  }
+  if (event.type === "ceo.plan_created") {
+    return {
+      en: `CEO generated a plan with ${stageCount ?? 0} stage(s) and ${workItemCount ?? 0} work item(s).`,
+      zh: `CEO 已生成计划：${stageCount ?? 0} 个阶段，${workItemCount ?? 0} 个工作项。`
     };
   }
   if (event.type === "task_run.paused") {
@@ -852,55 +893,40 @@ function formatEventTime(timestamp: string): string {
 
 function agentsFromSnapshot(locale: Locale, snapshot: WorkspaceSnapshot): AgentNode[] {
   const roleTemplates = new Map(snapshot.roleTemplates.map((role) => [role.id, role]));
-  const employeesByRole = new Map<string, WorkspaceSnapshot["employeeProfiles"][number]>();
-
-  for (const employee of snapshot.employeeProfiles) {
-    if (!employeesByRole.has(employee.roleTemplateId) || employee.id.endsWith("_default")) {
-      employeesByRole.set(employee.roleTemplateId, employee);
-    }
-  }
-
-  const roleIds = [
+  const roleOrder = [
     snapshot.company.ceoRoleId,
-    ...snapshot.company.employeeRoleIds,
-    ...snapshot.employeeProfiles
-      .map((employee) => employee.roleTemplateId)
-      .filter((roleId) => roleId !== snapshot.company.ceoRoleId && !snapshot.company.employeeRoleIds.includes(roleId))
+    ...snapshot.company.employeeRoleIds
   ];
-  const uniqueRoleIds = [...new Set(roleIds)];
+  const roleRank = new Map(roleOrder.map((roleId, index) => [roleId, index]));
+  const employees = [...snapshot.employeeProfiles]
+    .filter((employee) => employee.roleTemplateId !== snapshot.company.bossRoleId)
+    .sort((left, right) => {
+      const leftRank = roleRank.get(left.roleTemplateId) ?? 999;
+      const rightRank = roleRank.get(right.roleTemplateId) ?? 999;
+      return leftRank - rightRank || left.displayName.localeCompare(right.displayName);
+    });
 
-  return [
-    {
-      id: "boss",
-      name: "Boss",
-      role: locale === "zh" ? "用户审批权威" : "User approval authority",
-      status: "active",
-      summary:
-        locale === "zh"
-          ? "负责审批新员工、高风险工具和外部交付。"
-          : "Owns approval for new employees, high-risk tools, and external delivery.",
-      capabilities: locale === "zh" ? ["审批", "范围", "交付"] : ["Approvals", "Scope", "Delivery"]
-    },
-    ...uniqueRoleIds.flatMap((roleId) => {
-      const role = roleTemplates.get(roleId);
-      const employee = employeesByRole.get(roleId);
+  return employees.flatMap((employee) => {
+    const role = roleTemplates.get(employee.roleTemplateId);
 
-      if (!role && !employee) {
-        return [];
+    if (!role) {
+      return [];
+    }
+
+    return [
+      {
+        id: employee.id.endsWith("_default") ? employee.roleTemplateId : employee.id,
+        name: roleDisplayName(locale, employee.roleTemplateId, employee.displayName),
+        role: roleDescriptor(locale, employee.roleTemplateId, role.category),
+        status: employeeStatus(employee.status),
+        summary: roleSummary(locale, employee.roleTemplateId, role.mission),
+        capabilities: capabilityLabels(locale, employee.roleTemplateId, role),
+        createdBy: employee.createdBy,
+        modelProviderId: employee.modelProviderId ?? "openai",
+        modelName: employee.modelName ?? "gpt-4.1"
       }
-
-      return [
-        {
-          id: employee?.id.endsWith("_default") ? roleId : employee?.id ?? roleId,
-          name: roleDisplayName(locale, roleId, employee?.displayName ?? role?.displayName ?? roleId),
-          role: roleDescriptor(locale, roleId, role?.category),
-          status: employeeStatus(employee?.status),
-          summary: roleSummary(locale, roleId, role?.mission),
-          capabilities: capabilityLabels(locale, roleId, role)
-        }
-      ];
-    })
-  ];
+    ];
+  });
 }
 
 function roleDisplayName(locale: Locale, roleId: string, fallback: string): string {

@@ -71,6 +71,13 @@ export type TaskRunEvent =
       timestamp: string;
     }
   | {
+      type: "ceo.plan_created";
+      taskRunId: string;
+      stageCount: number;
+      workItemCount: number;
+      timestamp: string;
+    }
+  | {
       type: "stage.started";
       taskRunId: string;
       stageId: string;

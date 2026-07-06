@@ -54,7 +54,7 @@ Provider settings store references only. Raw API keys must not be persisted in S
 Example:
 
 ```text
-windows-credential://boss-agent/openai
+wincred://boss-agent/openai
 ```
 
 ## Current Files

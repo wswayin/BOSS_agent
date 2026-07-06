@@ -36,6 +36,13 @@ export class CEOOrchestrator {
         taskRunId: plan.id,
         title: plan.title,
         timestamp: this.now()
+      },
+      {
+        type: "ceo.plan_created",
+        taskRunId: plan.id,
+        stageCount: plan.stages.length,
+        workItemCount: plan.stages.reduce((count, stage) => count + stage.workItems.length, 0),
+        timestamp: this.now()
       }
     ];
     const agentRunResults: AgentRunResult[] = [];
