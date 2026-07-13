@@ -11,7 +11,7 @@ It presents the operational workbench for the Boss:
 - employee creation through Boss-direct and HR-draft paths
 - per-employee model configuration
 - Boss command intake
-- staged task plan and timeline
+- staged task plan and real work-item status sequence
 - persisted workspace views for task history, organization governance, and artifact delivery
 - approval review
 - provider summary
@@ -29,22 +29,25 @@ In scope:
 - Chinese Electron native menu setup in the main process
 - React + Vite renderer
 - app-level SQLite initialization for registry and task-run databases
-- read-only workspace snapshot IPC for employee profiles, provider settings, and task-run summaries
+- workspace snapshot IPC for employee profiles, provider settings, project root, task-run summaries, exact task selection, and recent task detail
 - provider settings update IPC for enablement, base URL, default model, env-var key reference, and preservation of existing `wincred://...` references
 - session-level live provider execution status/toggle IPC with provider readiness checks
 - employee creation IPC for Boss-direct active employees and HR-created draft proposals
+- Boss approve/reject IPC for HR draft employees
 - per-employee model update IPC for persisted model provider/model name settings
-- persisted command submission through model-backed CEO planning, `CEOOrchestrator`, provider-backed employee execution, in-memory tools, and `SQLiteTaskRunStore`
+- persisted command submission through model-backed CEO planning, `CEOOrchestrator`, provider-backed employee execution, sandboxed workspace tools, and `SQLiteTaskRunStore`
+- project-folder selection IPC; selected folders become the canonical root for `workspace.read`
+- production tools: project-root-limited `workspace.read`, real Markdown artifact writes under user data with SHA-256, and record-only `command.request`
 - required model-provider execution for desktop task runs; missing provider configuration, unavailable credentials, invalid model plans, or provider request failures are surfaced as user-visible errors instead of using offline scripted fallback
 - live CEO plan drafting through the selected provider, with per-employee provider/model preferences used for assigned work-item execution
 - persisted approval resume/reject through `CEOOrchestrator.resumeAfterApproval()`
 - local UI state for panel switching, stage selection, and language switching
-- read-only persisted workspace view switching for task history, organization chart, HR proposal governance status, approval review, task timeline, and artifact delivery
+- persisted view switching for task history, organization, approval review, task timeline, and artifact delivery; HR draft decisions and safe artifact reveal-in-folder are mutating actions
 - Employee Area listing and management controls that exclude Boss from employee records
 - custom application icon generation and packaged icon inclusion
 - original BOSS Agent iconography only; reference product icons, logos, and mascots are not copied
 - production build through Vite plus Electron TypeScript compile
-- Electron smoke capture for desktop, Chinese locale, interaction, and mobile responsive states
+- Electron renderer smoke capture for desktop, Chinese locale, interaction, and narrow responsive states
 - unsigned Windows unpacked EXE packaging through Electron Builder with `app.asar`
 - `asarUnpack` for `dist-desktop-runtime` because the desktop task runtime dynamically imports compiled backend modules
 - packaged EXE smoke coverage for renderer load, preload bridge availability, packaged runtime info, default role labels, provider seed loading, Chinese native menu labels, and packaged resource paths
@@ -54,7 +57,8 @@ Out of scope:
 
 - storing raw API keys
 - persisted live-provider enablement by default
-- executing real command approvals
+- executing approved host Shell commands
+- patching or writing files inside the selected project folder
 - release signing, auto-update, and installer publishing
 - executing desktop task runs without a runnable model provider
 
@@ -62,14 +66,21 @@ Out of scope:
 
 - `electron/main.ts`
 - `electron/preload.ts`
+- `electron/preload.cts`
 - `electron/desktopWorkspace.ts`
 - `electron/desktopTaskRuntime.ts`
 - `src/renderer/App.tsx`
+- `src/renderer/components/DesktopShell.tsx`
+- `src/renderer/components/CommandComposer.tsx`
+- `src/renderer/components/StageSequence.tsx`
 - `src/renderer/data.ts`
+- `src/renderer/labels.ts`
 - `src/renderer/styles.css`
+- `src/runtime/workspaceTools.ts`
 - `scripts/smoke-desktop-task-runtime.ts`
 - `scripts/generate-app-icon.cjs`
 - `scripts/smoke-electron-runtime.cjs`
+- `scripts/smoke-workspace-tools.ts`
 - `scripts/smoke-electron-shell.cjs`
 - `scripts/smoke-packaged-electron.cjs`
 - `scripts/smoke-win-installer-artifact.cjs`
@@ -83,6 +94,10 @@ Out of scope:
 - `docs/assets/electron-shell-electron-mobile.png`
 - `docs/assets/electron-shell-electron-provider-config.png`
 - `docs/assets/electron-shell-electron-workspace-screens.png`
+- `docs/assets/electron-shell-electron-settings.png`
+- `docs/assets/electron-shell-electron-team.png`
+- `docs/assets/electron-shell-electron-task-workbench.png`
+- `docs/assets/boss-agent-refactor-concept-2026-07-13.png`
 
 ## Commands
 
@@ -136,24 +151,28 @@ On Windows, Electron Builder can intermittently fail while renaming `out/win-unp
 
 ## Verification
 
-The Electron smoke test:
+The Electron renderer smoke test:
 
 - loads `dist/index.html` through Electron
-- asserts the task plan and approvals are rendered
+- verifies the disconnected browser fallback is explicitly read-only and does not invent approvals, events, artifacts, or successful task submission
 - switches to Chinese and verifies Chinese labels
 - verifies Boss is not listed as an employee
 - verifies employee model editing and HR draft creation through a mock preload snapshot
-- submits a command and resolves an approval
-- switches through persisted workspace History, Organization, and Delivery screens with a mock preload snapshot
+- verifies Boss approval activates an HR draft and renders explicit success feedback
+- exercises command submission and approval-state rendering through a mock preload contract whose snapshot changes are asserted
+- filters all persisted task summaries, opens the exact selected task, and captures the Task Workbench
+- switches through persisted History, Organization, Activity, and Delivery screens with a mock preload snapshot
 - switches to the provider panel
 - verifies provider configuration controls through a mock preload snapshot
 - verifies the Provider panel live execution readiness status and session toggle
+- verifies runtime Provider selection is distinct from the Provider being edited
+- verifies loaded desktop Tools are distinct from declaration-only Skills/MCP/Plugins
 - checks mobile width has no horizontal overflow
-- writes screenshots to `docs/assets`
+- writes desktop, settings, interaction, mobile, Team, Task Workbench, workspace, and Provider screenshots to `docs/assets`
 
-The smoke test is intentionally separate from core `npm.cmd run verify` so backend deterministic verification stays fast.
+This smoke is a renderer/component integration test, not proof of all real Electron main-process IPC or SQLite side effects. `npm.cmd run ci` combines deterministic checks with this shell smoke.
 
-The packaged EXE smoke test starts the unpacked Windows executable with a temporary user data directory and the hidden `--boss-agent-smoke-packaged` flag. The app loads the renderer through packaged `app.asar`, exercises the preload bridge, initializes the desktop SQLite snapshot from packaged resources, verifies `app.asar`, verifies the unpacked desktop runtime entry point, verifies the packaged application icon asset, verifies default role display names, and exits without showing the main window.
+The packaged EXE smoke test verifies main/preload/resource integration, not full task execution, installed-app mutation, or installer installation. It starts the unpacked Windows executable with a temporary user data directory and the hidden `--boss-agent-smoke-packaged` flag, loads packaged `app.asar`, exercises the preload bridge, initializes SQLite, verifies unpacked runtime/resources/icon/default roles, and exits without showing the main window.
 
 The same packaged EXE smoke path verifies the native Electron menu top-level labels are Chinese: `文件`, `编辑`, `视图`, `窗口`, and `帮助`.
 
@@ -165,6 +184,12 @@ The desktop workspace smoke test initializes temporary registry/task-run SQLite 
 
 ```bash
 npm.cmd run smoke:desktop-workspace
+```
+
+The production workspace-tool smoke verifies canonical project-root containment, path-escape rejection, read limits, real Markdown artifact files and SHA-256 values, and record-only command proposals:
+
+```bash
+npm.cmd run smoke:workspace-tools
 ```
 
 The desktop task runtime smoke test first verifies that task submission fails when model execution is not enabled. It then enables a temporary local OpenAI-compatible provider, starts a persisted task run, verifies it pauses on `command.request` only when the model explicitly requests the command tool, approves it, and verifies the completed state is saved back to SQLite:

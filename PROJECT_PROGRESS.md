@@ -1,11 +1,28 @@
 # BOSS Agent Project Progress
 
-## Current Status
-Initialized the project repository with the V1 personnel architecture, AgentRun runtime harness, deterministic and model-backed CEO planning boundaries, mandatory CEO intake before formal employee dispatch, CEO orchestrator smoke path, visible CEO plan-created events, direct CEO response routing for greetings/lightweight conversation, approval resume, SQLite persistence, custom model provider configuration, OpenAI-compatible/Claude model adapters, fetch-based JSON transport, provider-backed model adapter selection, env-var and optional Windows Credential Manager credential resolution, an opt-in custom live provider smoke command, a bilingual Electron + React desktop shell, a desktop SQLite workspace snapshot bridge, desktop provider configuration UI, desktop live execution status/toggle flow, persisted desktop task-run start/approval resume, required desktop provider-backed task execution with per-employee model dispatch and no offline scripted fallback, read-only persisted workspace views, desktop employee creation/model configuration, a Codex-style first screen with project-grouped real conversation history and an empty state when no persisted task runs exist, progressive-disclosure desktop settings, refined light desktop UI styling with original BOSS Agent iconography, default-Chinese desktop workbench with task table/timeline plan view behind project history, Chinese Electron native menu labels, Electron 42 runtime compatibility for `node:sqlite`, Windows unpacked Electron Builder packaging with `app.asar`, custom app icon, unsigned installer artifact verification, release manifest generation, and a Git repository on `main`.
+## 2026-07-13 Full-Project Refactor Audit (Complete)
 
-- Stage: personnel architecture, runtime harness, deterministic and model-backed CEO planning, mandatory CEO intake, direct CEO conversation response, CEO orchestrator, permission policy, approval resume, SQLite persistence, provider configuration, credential resolution, model adapter runtime selection, opt-in live provider smoke, desktop shell, desktop workspace snapshot, Codex-style first screen, desktop provider configuration UI, desktop live execution status/toggle flow, role display-name cleanup, persisted desktop task-run lifecycle, required desktop provider-backed execution, persisted workspace views, desktop employee management, progressive settings UX, Electron runtime compatibility, Windows unpacked packaging, and Git repository setup
-- Overall completion: personnel architecture complete; AgentRunHarness smoke path complete; deterministic CEO planner smoke path complete including mandatory CEO intake and Chinese greeting routing; model-backed CEO planner smoke path complete; CEOOrchestrator smoke path complete with visible `ceo.plan_created` events; approval resume complete; task-run SQLite persistence complete; registry SQLite persistence complete; custom provider URL/key-reference configuration complete; env-var credential resolution complete; optional Windows Credential Manager credential resolution complete; OpenAI-compatible adapter smoke path complete; Claude adapter smoke path complete; fetch transport local smoke path complete; provider runtime factory complete; custom OpenAI-compatible live smoke command complete; Electron + React desktop shell complete; English/Chinese renderer toggle complete with Chinese as the default first screen; Chinese native Electron menu labels complete; desktop SQLite workspace snapshot complete; desktop first screen now uses a Codex-like two-pane layout with left navigation and project-grouped conversation history backed only by persisted task runs; fake/seeded conversation rows are removed; the bottom settings entry opens a real settings workspace with General, employee/model, and provider/plugin settings; desktop provider configuration UI complete; desktop live execution status/toggle flow complete; default role display-name cleanup complete; Employee Area UI copy complete; light desktop UI redesign complete with original BOSS Agent iconography; desktop plan workbench table/timeline landing remains available from project history; desktop command submission persistence complete; desktop approval resume persistence complete; desktop task execution now requires a runnable model provider and surfaces missing-model/provider failures; direct desktop CEO response for greetings complete; provider-backed planning/execution complete with per-employee work-item model dispatch; read-only persisted workspace views complete; Boss removed from Employee Area listing; Boss-direct employee creation, HR draft creation, and per-employee model persistence complete; employee/provider settings now default to compact summaries with explicit disclosure controls; Electron 42 `node:sqlite` runtime compatibility confirmed; Windows unpacked Electron Builder packaging configured with `app.asar`, `asarUnpack`, Windows EPERM fallback, custom app icon, unsigned installer artifact smoke, and release manifest generation verified through packaged EXE/installer smoke and manifest generation; Git repository initialized with an initial commit
-- Last updated: 2026-07-06 23:23 +08:00
+- Scope completed: repository-wide review and refactor across Electron IPC/security, renderer UX, orchestration/runtime, persistence, provider integration, permissions, tests, packaging, and documentation.
+- Reference review used public `main` snapshots of `openai/codex` (`c888e8e...`), `anthropics/claude-code` (`d4d8fbbb...`), `NousResearch/hermes-agent` (`aaf56912...`), and `openclaw/openclaw` (`60ca7565...`). Only architecture and interaction principles were adopted; no branding or proprietary UI was copied.
+- Runtime/security resolved: runtime-owned tool-call IDs with preserved external audit IDs, strict tool input schemas, structured provider/tool failures, blank-final rejection, post-await timeout checks, approval policy revalidation, unconditional blocked-tool denial, CEO-only first stage, main-process task/stage/work-item identity ownership, sequential V1 approval-safe dispatch, upstream output/artifact handoff, stable same-role employee round-robin, and running/failed SQLite checkpoints.
+- Production tools resolved honestly: desktop runs now use sandboxed `workspace.read`, real Markdown artifact writes under `userData/data/artifacts` with SHA-256, and record-only `command.request`. Approved host Shell execution and workspace patch/write remain intentionally unavailable.
+- Electron resolved: `sandbox: true`, single-instance behavior, restricted navigation/external links, trusted IPC sender validation, explicit load failure handling, exact task-run lookup, HR draft approve/reject, session project-folder selection, runtime Provider selection, and safe artifact reveal-in-folder IPC.
+- Renderer resolved: fake fallback approvals/events/artifacts removed; browser fallback is explicit empty read-only preview; Search uses all persisted task summaries; history rows open the exact run; inert Plus removed; navigation is now `团队 / 集成 / 活动`; runtime/editing Provider state is separated; loaded Tools are distinguished from declaration-only Skills/MCP/Plugins; hardcoded access/model/branch/progress claims were removed; ARIA, focus, Ctrl/Cmd+Enter, language, and responsive layouts were improved.
+- Architecture resolved: `App.tsx` was reduced from roughly 2,800 lines to under 1,000 and split with `DesktopShell`, `CommandComposer`, `StageSequence`, shared labels, and direct reuse of `DesktopWorkspaceSnapshot` instead of a duplicated renderer DTO.
+- Quality gates resolved: `typecheck`, `test`, `check`, `ci`, Windows GitHub Actions, Electron runtime failure injection, workspace-tool smoke, packaged runtime smoke, safer packaging deletion guards, and fail-closed Windows release smoke behavior.
+- Visual evidence: `docs/assets/boss-agent-refactor-concept-2026-07-13.png` plus refreshed desktop, settings, Team, Task Workbench, Activity, Provider, Chinese, interaction, and mobile Electron screenshots.
+- Final verification passed: `npm.cmd run typecheck`, `npm.cmd run verify`, `npm.cmd run check`, `npm.cmd run smoke:electron-shell`, two consecutive `npm.cmd run smoke:electron-runtime` runs, `git diff --check`, and `npm.cmd run package:win:dir` including packaged Electron smoke.
+- Remaining limits are deliberate and listed in `Risks & Open Questions`; this working tree has not been committed in the current refactor pass.
+- Started and completed: 2026-07-13 +08:00.
+
+## Current Status
+BOSS Agent is now a truthful Windows desktop orchestration workbench: the Boss selects a project folder, configures a runnable model Provider, sends a goal to a provider-backed CEO planner, and reviews persisted stages, actual employee assignments, approvals, outputs, and Markdown artifacts. Browser-only rendering is explicitly read-only and empty; it never fabricates operational state.
+
+- Current stage: audited V1 desktop runtime and UX complete; unsigned Windows packaging supported; public-release work remains.
+- Implemented execution boundary: read selected workspace files, write Markdown artifacts, record command proposals, and require approval according to policy. No host Shell execution or workspace patch/write is claimed.
+- Implemented governance: Boss-direct active employees, HR draft creation, Boss approve/reject, per-employee model assignment, stable multiple-employee routing within a role, and persisted exact task selection.
+- Implemented Provider boundary: OpenAI-compatible and Claude adapters, HTTPS/loopback URL validation, env/WinCred reads, current-session Provider selection and enablement, and no raw-key entry/storage.
+- Last updated: 2026-07-13 +08:00.
 
 ## Product Decisions
 - V1 combines QA and Delivery into one `QA & Delivery` role.
@@ -17,7 +34,7 @@ Initialized the project repository with the V1 personnel architecture, AgentRun 
 - Boss can directly create an active employee; HR can create a draft employee/proposal path that still requires Boss approval before active use.
 - Each employee profile carries a default model provider/model name setting; desktop users can select an employee and edit that employee's model configuration without entering raw API keys.
 - Desktop settings should use progressive disclosure: summarize employee/provider state first, then expand employee model, employee creation, live execution, or provider configuration controls only when the user asks for them.
-- The desktop first screen should stay simple and Codex-like: left rail for `新项目`, `员工图`, `插件库`, `日程`, project-grouped conversation history below, and a large empty new-session prompt on the right. Dense plan tables, employee forms, Provider forms, approvals, and delivery views belong behind explicit navigation.
+- The desktop first screen should stay simple: left rail for `新任务`, `团队`, `集成`, `活动`, project-grouped real task history below, and a focused new-task prompt on the right. Dense workbench, employee, Provider, approval, and artifact views belong behind explicit navigation.
 - The first-screen conversation history must not invent sample conversations or runtime-event pseudo-history. Show persisted task runs only; if none exist, show the empty-history message.
 - The user is always the Boss and is the only actor that can approve new agent registration and new high-risk capabilities.
 - `HR` creates `AgentCreationProposal` records, not active agents. A proposal must be approved before it becomes an `EmployeeAgentProfile`.
@@ -25,7 +42,7 @@ Initialized the project repository with the V1 personnel architecture, AgentRun 
 - `Developer` covers both document/solution development and software development. Code writing and command execution require the permission system.
 - `PROJECT_PROGRESS.md` is the first file future agents or developers must read before continuing work.
 - `AgentRunHarness` executes exactly one employee agent against one `WorkItem`. CEO planning, task-board scheduling, and multi-agent orchestration remain outside this module.
-- Runtime events are step-level and append-only. Token-level streaming is not implemented in V1.
+- `AgentRunEvent` values are appended within one in-process run. `SQLiteTaskRunStore` currently replaces the persisted event/result snapshot for a task; it is not a true immutable event store. Token-level streaming is not implemented in V1.
 - In `audit` mode, or when a high-risk/approval-required tool is requested, the harness pauses and emits `approval.requested` instead of executing the tool.
 - Default V1 natural-language CEO planning is deterministic and heuristic. Opt-in model-backed planning can draft a `TaskRunPlan` JSON object, but it is only accepted after `validateTaskRunPlan()` succeeds.
 - Every accepted formal task plan must start with a CEO-assigned intake work item (`stage_ceo_intake`) before Product Manager, Developer, QA & Delivery, or HR work is dispatched.
@@ -33,10 +50,10 @@ Initialized the project repository with the V1 personnel architecture, AgentRun 
 - `ceoPlanner` owns Boss-goal-to-plan drafting and validation. `CEOOrchestrator` still only executes an already-created plan.
 - `CEOOrchestrator` accepts a prebuilt or `ceoPlanner`-generated `TaskRunPlan`; it does not call live model providers directly.
 - `CEOOrchestrator` emits `ceo.plan_created` immediately after `task_run.started` so the desktop UI can show CEO planning before employee dispatch.
-- `CEOOrchestrator` runs stages in order and supports limited concurrency inside each stage.
-- `TaskBoard` is an in-memory status view for current work items; persisted task state is future work.
+- `CEOOrchestrator` runs stages and work items sequentially in V1 so the single persisted pending-approval slot cannot lose concurrent approvals. `maxConcurrentWorkItems` is retained for compatibility but is not used by V1 dispatch.
+- `TaskBoard` is the in-memory execution view; its current snapshot, assignments, outputs, errors, and artifact refs are persisted through `SQLiteTaskRunStore`.
 - `PermissionEngine` owns tool-call allow/approve/deny decisions; this logic should not be reimplemented in UI or tools.
-- Approval resume is implemented in memory for both `AgentRunHarness` and `CEOOrchestrator`.
+- `AgentRunHarness` and `CEOOrchestrator` expose in-process resume APIs; the desktop persists paused results and recreates provider-backed runtime objects after reload before resuming.
 - `SQLiteTaskRunStore` persists task-run plans, task events, agent run results, task board snapshots, pending approvals, and artifact references.
 - `SQLiteRegistryStore` persists company profile, role templates, employee profiles, runtime settings, and model provider settings.
 - Model provider settings store credential references only; raw API keys must not be written into SQLite.
@@ -47,19 +64,19 @@ Initialized the project repository with the V1 personnel architecture, AgentRun 
 - Provider adapter smoke tests use `MockJsonTransport`; no real network request or real API key is required.
 - `FetchJsonTransport` provides real POST JSON transport with timeout and safe errors; smoke tests use a local `127.0.0.1` mock server, not external provider endpoints.
 - Live custom OpenAI-compatible smoke testing is opt-in through `BOSS_RUN_LIVE_PROVIDER_SMOKE=1`; default verification must remain offline-safe.
-- The desktop renderer supports English and Chinese switching for primary UI, seeded workbench data, approvals, artifacts, provider copy, and event descriptions.
+- The desktop renderer supports English/Chinese labels and maps persisted snapshots only. Without preload it shows an explicit empty read-only preview and does not seed employees, approvals, events, artifacts, or task success.
 - The Electron native application menu uses Chinese labels (`文件`, `编辑`, `视图`, `窗口`, `帮助`) because it is controlled by the main process, not the renderer locale toggle.
 - Desktop command submission requires model execution. If no runnable provider is enabled, credentials are unavailable, the CEO model plan is invalid, or a provider request fails, the desktop UI surfaces an error instead of using offline scripted fallback.
-- Desktop command submission starts a persisted task run through model-backed CEO planning, `CEOOrchestrator`, provider-backed employee execution, in-memory tools, and `SQLiteTaskRunStore`.
+- Desktop command submission starts a persisted task run through model-backed CEO planning, `CEOOrchestrator`, provider-backed employee execution, sandboxed workspace tools, and `SQLiteTaskRunStore`.
 - Desktop command submission for greeting/lightweight conversation still routes to CEO first, but the CEO response is produced by the configured model provider.
 - Desktop approval buttons resume or reject the persisted task run through `CEOOrchestrator.resumeAfterApproval()`.
-- Desktop `command.request` approvals still do not execute real shell commands; the in-memory tool records the approved request only.
+- Desktop `command.request` approvals do not execute host Shell commands; the production workspace tool records the approved proposal only and the UI states this explicitly.
 - Desktop Provider panel can save provider enablement, base URL, default model, and API-key environment variable name through SQLite-backed IPC.
 - Desktop task execution uses enabled registry model providers through the provider runtime factory; offline scripted model fallback is not allowed for user task runs.
 - Desktop runtime attempts model-backed CEO plan drafting with the selected provider and validates the model draft. Invalid model plans fail the task instead of falling back to deterministic planning.
 - Provider-backed work-item execution uses the assigned employee's saved `modelProviderId`/`modelName` preference when constructing that employee's model adapter.
 - The Provider panel live execution toggle is session-only. It is not persisted, does not store raw keys, and can only be enabled when the selected provider is enabled, has a default model, and its configured credential reference is available.
-- Persisted workspace History, Organization, and Delivery screens are read-only views over the desktop snapshot. They do not create HR proposals, execute external delivery, or bypass approval rules.
+- Task history/timeline remain snapshot views. Team governance supports HR draft creation plus Boss approve/reject, and artifact delivery can reveal verified artifact paths in the OS folder. External delivery actions remain unimplemented.
 - Electron packaging targets an unsigned Windows unpacked app at `out/win-unpacked/BOSS Agent.exe`, an unsigned NSIS installer at `out/BOSS-Agent-Setup-0.1.0.exe`, and a release manifest at `out/release-manifest.json`; release signing, auto-update, and publishing remain future work.
 - Electron Builder uses `app.asar` for packaged app resources and `asarUnpack` for `dist-desktop-runtime` because the desktop task runtime dynamically imports compiled backend modules.
 - Packaged EXE smoke testing must use a temporary `userData` directory and must not store or print raw provider credentials.
@@ -100,12 +117,13 @@ Initialized the project repository with the V1 personnel architecture, AgentRun 
   - `src/orchestrator/ceoOrchestrator.ts` dispatches staged work to `AgentRunHarness`, stops on approval, resumes after approval, and aggregates artifacts.
 - Desktop shell:
   - `electron/main.ts` creates the desktop BrowserWindow with preload isolation and installs the Chinese native application menu.
-  - `electron/preload.ts` exposes a small runtime-info bridge.
+  - `electron/preload.ts` defines the typed bridge contract; `electron/preload.cts` is the sandbox-compatible CommonJS preload implementation.
   - `electron/desktopWorkspace.ts` initializes app-level registry/task-run SQLite files, returns workspace snapshots, annotates provider credential availability/live execution readiness, saves model provider updates, creates Boss/HR employee records, and saves per-employee model settings.
-  - `electron/desktopTaskRuntime.ts` starts persisted deterministic task runs, optionally uses provider-backed adapters for CEO plan drafting and work-item execution when explicitly enabled by env or session state, and resumes approvals through compiled desktop runtime modules.
-  - `electron/preload.ts` exposes runtime info, `getWorkspaceSnapshot()`, `updateModelProvider()`, `createEmployee()`, `updateEmployeeModel()`, `setLiveProviderExecution()`, `startTaskRun()`, and `resolveTaskApproval()` through the preload bridge.
-  - `src/renderer/App.tsx` implements the workbench UI, provider configuration controls, live execution readiness/session toggle controls, employee creation/model configuration, persisted command submission/approval interactions, read-only persisted workspace views, and persisted workspace snapshot loading with no-preload fallback.
-  - `src/renderer/data.ts` contains bilingual seeded UI/workbench data plus persisted snapshot mapping for the Employee Area, employee model fields, active task plan, approvals, artifacts, and task events.
+  - `electron/desktopTaskRuntime.ts` requires provider-backed CEO planning and employee execution with `allowDeterministicFallback: false`, writes running/failed checkpoints, uses sandboxed workspace tools, and resumes persisted approvals through compiled desktop runtime modules.
+  - The preload bridge exposes runtime/snapshot reads, exact `getTaskRun()`, project-folder selection, Provider updates/runtime selection, employee create/model/approval actions, task start/approval actions, and safe artifact reveal-in-folder.
+  - `src/renderer/App.tsx` composes real workspace views and IPC actions; `src/renderer/components/DesktopShell.tsx`, `CommandComposer.tsx`, and `StageSequence.tsx` own the shell, task intake, and workbench sequence.
+  - `src/renderer/data.ts` reuses `DesktopWorkspaceSnapshot` directly and maps only persisted employees, assignments, stages, approvals, and artifacts; `src/renderer/labels.ts` owns bilingual UI copy.
+  - `src/runtime/workspaceTools.ts` provides the production `workspace.read`, Markdown artifact, and record-only command proposal tools with schemas and path limits.
   - `src/renderer/styles.css` defines the responsive light desktop shell layout.
   - `package.json` contains Electron Builder configuration for unsigned Windows unpacked packaging, `app.asar` plus `asarUnpack`, custom app icon wiring, and NSIS installer generation.
   - `docs/architecture/electron-shell.md` documents shell scope, commands, screenshots, and smoke coverage.
@@ -131,7 +149,7 @@ Initialized the project repository with the V1 personnel architecture, AgentRun 
   - `scripts/smoke-desktop-workspace.ts` verifies app-level desktop SQLite initialization, no-`Agent` role display names, default employee model initialization, Boss-created active employees, HR-created draft employees, employee model updates, provider configuration updates, live execution readiness snapshots, and task-run summary reads.
   - `scripts/smoke-desktop-task-runtime.ts` verifies missing-model failure, provider-backed persisted desktop task-run start, CEO intake before desktop dispatch, approval pause, approval resume, ordinary implementation completion without command approval, Chinese greeting completion without command approval, final SQLite reload state, env live-provider planning/execution, session-toggle live-provider planning/execution, and per-employee model dispatch for provider-backed work items.
   - `scripts/smoke-electron-runtime.cjs` verifies the Electron runtime version and `node:sqlite` availability.
-  - `scripts/smoke-electron-shell.cjs` verifies Electron renderer load, English/Chinese toggle, Employee Area without Boss, employee model editing, HR draft creation, command submission, approval resolution, persisted workspace view switching, provider panel, live execution session toggle, screenshots, and mobile overflow.
+  - `scripts/smoke-electron-shell.cjs` verifies read-only fallback truth, locale/accessibility state, real history search and exact selection, Team model/HR draft/approval flows, task submission, approval resolution, truthful capability status, Provider configuration/runtime selection, workspace screens, Team/Task Workbench screenshots, and mobile overflow.
   - `scripts/smoke-packaged-electron.cjs` starts the unpacked Windows EXE with hidden packaged smoke mode and verifies renderer, preload, packaged runtime info, default roles, provider seed loading, Chinese native menu labels, `app.asar`, unpacked runtime modules, packaged icon assets, and packaged resource paths.
   - `scripts/smoke-win-installer-artifact.cjs` verifies the unsigned NSIS installer artifact, checks PE headers and size, and writes a SHA256 checksum file next to the installer.
   - `scripts/generate-release-manifest.cjs` verifies the installer checksum, checks required `app.asar` entries, records build/Git metadata, and writes artifact hashes to `out/release-manifest.json`.
@@ -142,11 +160,11 @@ Initialized the project repository with the V1 personnel architecture, AgentRun 
   - Provider-backed model adapter selection exists and is covered by mock/local smoke tests.
   - Credential resolution supports env vars by default and optional Windows Credential Manager targets through `wincred://...` registry references.
   - Electron main initializes app-level SQLite registry/task-run files and the renderer reads a persisted snapshot for employee/provider/task-run summary state.
-  - Electron command submission creates and persists a deterministic `CEOOrchestrator` task run.
+  - Electron command submission creates and persists a provider-backed `CEOOrchestrator` task run; no offline scripted fallback is allowed for user tasks.
   - Electron approval buttons resume/reject the persisted task run and refresh the renderer from SQLite.
   - Electron Provider panel saves provider settings to SQLite, shows credential-reference availability without exposing raw key values, and can arm live provider execution for the current desktop session after readiness checks.
   - Electron Employee Area excludes Boss from employee records, can create active Boss-owned employees, can create HR draft employee proposals, can persist model provider/model name per employee, and provider-backed work-item execution uses those employee model preferences.
-  - Electron renderer has read-only persisted workspace views for task history, organization chart, HR proposal governance status, approval review, task timeline, and artifact delivery.
+  - Electron renderer reads persisted task history/timeline, mutates HR draft decisions through Boss-only IPC, and can reveal real Markdown artifacts in their folder.
   - Electron task execution requires enabled registry model providers for CEO planning and work-item execution. Missing models, unavailable credentials, provider request failures, and invalid CEO model plans must be reported to the UI.
   - No secrets or API keys are stored in the repository.
 
@@ -237,7 +255,7 @@ Initialized the project repository with the V1 personnel architecture, AgentRun 
 - Added provider runtime status display for adapter kind, credential env name, credential availability, and live execution flag.
 - Extended desktop workspace smoke coverage for provider update persistence.
 - Extended Electron shell smoke coverage and screenshot capture for Provider configuration UI.
-- Added read-only persisted workspace views for task history, organization chart, HR proposal governance status, approval review, task timeline, and artifact delivery.
+- Added persisted workspace views for task history, organization, approval review, task timeline, and artifact delivery; later batches added HR draft decisions and artifact reveal-in-folder mutations.
 - Extended Electron shell smoke coverage and screenshot capture for persisted workspace History, Organization, and Delivery screens.
 - Upgraded Electron to `^42.5.0` so the packaged main process runtime uses Node 24 and supports `node:sqlite`.
 - Added Electron runtime smoke coverage for Electron/Node version and `node:sqlite` availability.
@@ -305,8 +323,8 @@ Initialized the project repository with the V1 personnel architecture, AgentRun 
 - Browser-validated the local renderer at `http://127.0.0.1:5173/` for default-collapsed employee/provider settings, employee model expansion, Provider panel fallback behavior, desktop/mobile no-overflow, and clean console warning/error logs.
 - Re-ran `npm.cmd run verify`; all deterministic verification and desktop task runtime smoke checks passed after the progressive settings UI update.
 - Replaced the default first screen with a Codex-style two-pane shell: lightweight left navigation, project-grouped conversation history, bottom settings/account row, and a large empty new-session prompt for `BOSS_agent`.
-- Moved dense workbench surfaces behind explicit left navigation: project history opens the plan workbench, `员工图` opens organization/employee management, `插件库` opens Provider/plugin configuration, and `日程` opens task history, approvals, and delivery.
-- Updated Electron shell smoke coverage for the new shell: default new-project prompt, Chinese navigation labels, textarea command submission, plugin-library navigation, employee graph navigation, schedule/persisted workspace checks, mobile no-overflow, and refreshed screenshots.
+- Moved dense workbench surfaces behind explicit left navigation: project history opens the plan workbench, `团队` opens organization/employee management, `集成` opens Provider/capability state, and `活动` opens task history, approvals, and delivery.
+- Updated Electron shell smoke coverage for the new shell: default new-task prompt, Chinese navigation labels, textarea command submission, Integrations/Team/Activity navigation, persisted workspace checks, mobile no-overflow, and refreshed screenshots.
 - Browser-validated the local renderer at `http://127.0.0.1:5173/` for the Codex-style shell, empty prompt, project history, plugin/employee navigation, default-collapsed settings, desktop/mobile no-overflow, and clean console warning/error logs.
 - Re-ran `npm.cmd run smoke:electron-shell`; the redesigned first screen, secondary surfaces, employee management, Provider configuration, and mobile checks passed.
 - Re-ran `npm.cmd run verify`; all deterministic verification and desktop task runtime smoke checks passed after the first-screen redesign.
@@ -324,14 +342,20 @@ Initialized the project repository with the V1 personnel architecture, AgentRun 
 - Updated packaged Electron smoke readiness checks for the Codex-style home shell instead of the older task-plan-first workbench.
 - Re-ran `npm.cmd run package:win`; Electron Builder generated a refreshed unsigned Windows unpacked EXE and unsigned NSIS installer, packaged smoke passed on the new home shell, installer artifact smoke passed, and `out/release-manifest.json` was regenerated. New installer SHA256: `706914b200827353600bc1588b7bc4ae9d63b0593f9083916f90122789a04cfa`.
 
-## In Progress
-- Source build, renderer smoke, Electron shell smoke, deterministic verification, packaged EXE smoke, installer artifact smoke, and release manifest generation are current for the fake-history/settings update.
-- Release manifest generation is in place; code signing, auto-update, and publishing are waiting on certificate, update-channel, and repository requirements.
+## Final Verification
+- `npm.cmd run check`: passed typecheck, renderer/Electron builds, all deterministic runtime/provider/persistence/workspace/desktop smoke tests, and Electron runtime success/failure probes.
+- `npm.cmd run smoke:electron-shell`: passed and refreshed desktop, settings, interaction, mobile, Team, Task Workbench, workspace, Provider, and Chinese screenshots.
+- `git diff --check`: passed with no whitespace errors.
+- `npm.cmd run package:win:dir`: rebuilt `out/win-unpacked/BOSS Agent.exe`; packaged smoke passed with `packaged=true`, 5 roles, 2 Providers, `app.asar`, unpacked desktop runtime, packaged icons, and Chinese native menu labels.
+- `npm.cmd run package:win`: rebuilt the unsigned NSIS installer, blockmap, SHA-256 file, and six-artifact release manifest; installer artifact smoke passed. Current installer SHA-256: `1a26b693a5bcecdda8ed6484331def37db5ec0dcf013904372433f12fd5f140f`.
+- The Electron runtime probe was hardened to quit gracefully on success after an intermittent Windows exit-stage access violation while preserving a nonzero forced-failure exit.
+- No Git commit has been created for this refactor pass.
 
 ## Next Steps
-- Add code signing, auto-update, and release publishing when certificate and release-channel requirements are known.
-- Add a GitHub remote and push `main` once the target repository URL is available.
-- Before the first public GitHub release, review README screenshots/release notes and decide whether to upload `out/BOSS-Agent-Setup-0.1.0.exe` or only source code.
+- Extend the selected-workspace toolset with reviewed patch/write and artifact inspection; host Shell remains disabled until command sandboxing, durable pre/post-tool checkpoints, idempotency, cancellation, and full command-scope approval exist.
+- Add streaming, cancellation, retry/backoff, usage accounting, immutable event storage/migrations, orphan-run leases, and structured completion evidence/QA gates.
+- Build complete Tool/Skill/MCP/Plugin install-enable-upgrade-disable-remove lifecycle and Windows Credential Manager write/update UI.
+- Add signed installer, auto-update, release publishing, and real installed-app/installer E2E on Windows CI after certificate and repository requirements are known.
 
 ## Handoff Notes
 - Start by reading this file, then inspect `config/default-agents.json` and `src/domain/personnel.ts`.
@@ -350,8 +374,8 @@ Initialized the project repository with the V1 personnel architecture, AgentRun 
 - `ceoPlanner` should stay responsible for Boss-goal-to-plan drafting and validation; `CEOOrchestrator` should stay responsible for dispatching already-created plans.
 - `CEOOrchestrator` should stay above the harness. It can dispatch and aggregate, but it should not directly execute tools.
 - Model-backed CEO planning must stay behind `validateTaskRunPlan()`. Do not pass a model-drafted plan to `CEOOrchestrator` when validation has blocking errors.
-- Approval resume currently relies on events and recreated fake model adapters. Keep that behavior deterministic when adding real provider adapters.
-- Do not execute real shell commands through `command.request` until the permission engine, workspace sandbox, and UI approval surface are implemented.
+- Approval resume persists events/results and recreates provider-backed runners. Smoke tests may still use fake adapters, but desktop user tasks must not.
+- Do not execute real Shell commands through `command.request`; it is a record-only proposal. Future Shell work still needs command-level sandbox/allowlist, durable pre/post-tool checkpoints, idempotency, cancellation, and full command/diff scope in approval UI.
 - `node:sqlite` is currently used to avoid dependencies; smoke scripts suppress its experimental warning with `--no-warnings`.
 - Registry persistence derives default active employees from role templates; HR-created employees must still come from approved proposals.
 - Users can configure custom model provider URLs and credential references; never ask for or record raw API keys in chat, SQLite, docs, or logs.
@@ -366,12 +390,12 @@ Initialized the project repository with the V1 personnel architecture, AgentRun 
 - `scripts/smoke-live-openai-compatible.ts` is intentionally outside the default verify chain and skips unless `BOSS_RUN_LIVE_PROVIDER_SMOKE=1`.
 - Desktop user task execution must not use offline scripted fallback. Require a runnable provider through `BOSS_DESKTOP_USE_LIVE_PROVIDER=1` or the session-only Provider panel toggle, and surface missing model/credential/request/invalid-plan failures to the UI.
 - Provider configuration UI can enable a provider and arm live execution for the current desktop session only after readiness checks; it still never accepts or stores raw API keys.
-- Persisted workspace views are read-only. Keep HR proposal creation, approval review actions, and external delivery actions behind explicit Boss approval flows when implementing them later.
+- Task history/timeline are snapshot views. HR draft creation and approve/reject are implemented; external delivery actions remain unavailable and must stay behind explicit authorization if added.
 - Windows Credential Manager integration currently reads existing generic credential targets referenced by `wincred://...`; creating/updating Credential Manager secrets from the app is not implemented.
 - `electron/desktopWorkspace.ts` stores desktop SQLite files under `app.getPath("userData")/data` and syncs default seed role templates/system employees on startup.
 - `electron/desktopTaskRuntime.ts` dynamically imports compiled modules from `dist-desktop-runtime`; run `npm.cmd run build:desktop-runtime` or `npm.cmd run build` before exercising desktop task runtime outside Electron.
-- Default desktop task runs require provider-backed model execution: CEO receives every formal task first, greetings route to CEO response, and assigned employees run through their configured provider/model. `command.request` approvals still only record the approved request.
-- Keep renderer fallback data available for browser development and smoke tests that load `dist/index.html` without preload.
+- Default desktop task runs require provider-backed model execution: CEO receives every formal task first, greetings route to CEO response, and same-role employees are assigned through stable plan-ordinal round robin using their configured provider/model. `command.request` approvals only record the proposal.
+- Keep browser fallback as an explicit empty read-only shell. Never seed simulated operational employees, approvals, events, artifacts, or successful task state.
 - `scripts/smoke-electron-shell.cjs` is outside the default verify chain because it launches Electron and captures screenshots.
 - The repository is now a Git repository on `main`; do not commit `node_modules`, `dist`, `dist-electron`, `dist-desktop-runtime`, `.env`, or `.env.local`.
 - Initial commit exists: `385a128 Initial BOSS Agent project`.
@@ -397,6 +421,7 @@ Model provider adapter smoke passed.
 Claude provider adapter smoke passed.
 HTTP transport smoke passed.
 Provider runtime smoke passed.
+Desktop workspace tools smoke passed.
 Desktop workspace smoke passed.
 Desktop task runtime smoke passed.
 ```
@@ -415,11 +440,17 @@ node --experimental-strip-types scripts/smoke-model-provider.ts
 node --experimental-strip-types scripts/smoke-claude-provider.ts
 node --experimental-strip-types scripts/smoke-http-transport.ts
 node --experimental-strip-types scripts/smoke-provider-runtime.ts
+node --experimental-strip-types scripts/smoke-workspace-tools.ts
 node --no-warnings --experimental-strip-types scripts/smoke-desktop-workspace.ts
 npm.cmd run smoke:desktop-task-runtime
 node --experimental-strip-types scripts/smoke-live-openai-compatible.ts
+npm.cmd run typecheck
+npm.cmd run test
+npm.cmd run check
+npm.cmd run ci
 npm.cmd run smoke:electron-runtime
-electron scripts/smoke-electron-shell.cjs
+npm.cmd run smoke:electron-shell:capture
+npm.cmd run smoke:electron-shell
 npm.cmd run package:win:dir
 npm.cmd run package:win
 npm.cmd run release:manifest
@@ -464,13 +495,14 @@ npm.cmd run release:manifest
 ```
 
 ## Risks & Open Questions
-- The permission engine is implemented as deterministic in-process policy and desktop approval buttons can resume persisted task runs; full approval history/review screens are still future work.
-- OpenAI-compatible and Claude request/response mappings are implemented with real fetch transport available; provider runtime selection and env/wincred credential resolution are implemented; live custom OpenAI-compatible smoke exists but is intentionally outside default verification.
-- MCP, skills, and plugins are represented as capability identifiers only. Installation, loading, and sandboxing are future work.
-- Task-run and registry data are persisted in smoke tests and initialized by the Electron desktop workspace snapshot. Renderer command submission and approval actions now mutate persisted task runs.
-- Approval resume can reload a paused task-run result from SQLite in smoke tests and through the desktop task runtime; richer restart UX and task selection are still future work.
-- CEO planning is deterministic by default and can use a model-drafted plan only after validation succeeds. Advanced decomposition and richer plan repair loops are not implemented yet.
-- Electron shell is present, reads registry/task-run summaries from desktop SQLite, can configure provider metadata, can arm live execution for the current session after readiness checks, and starts/resumes persisted task runs only through runnable model providers.
-- Employee profiles now persist model provider/model name preferences, and desktop task execution dispatches assigned work items through each employee's configured model when model execution is enabled.
-- Read-only task history, organization/governance, approval review, task timeline, and artifact delivery screens are implemented from the desktop snapshot; mutation flows for HR proposals and external delivery are still future work.
-- Unsigned Windows unpacked EXE generation, custom app icon packaging, `app.asar` packaging with unpacked runtime modules, unsigned NSIS installer artifact verification, and release manifest generation are implemented; signing, auto-update, and release publishing remain future work.
+- Real host Shell execution is not implemented. `command.request` records an approved proposal only.
+- Workspace patch/write and code-edit tools are not implemented. The desktop can select and sandbox-read a project folder, then write Markdown artifacts under BOSS Agent user data.
+- Runtime `completed` means the model/run ended successfully, not that acceptance criteria, file changes, tests, or external delivery were independently proven. The UI now asks the Boss to review actual outputs; structured completion evidence and QA gates remain follow-up work.
+- Token streaming, cancellation, retry/backoff, usage accounting, and full request correlation are not implemented.
+- SQLite persistence is snapshot replacement, not a true immutable append-only event store. Schema migrations, compare-and-swap leases, and orphaned-run recovery remain open.
+- Tools/Skills/MCP/Plugins still lack a complete inventory and install/enable/upgrade/disable/remove lifecycle. The UI distinguishes three loaded desktop tools from declaration-only capabilities, but the inventory should eventually come from a single runtime manifest.
+- Same-role employees now use deterministic plan-ordinal round robin and the actual `assignedAgentId` is persisted/displayed. Explicit per-work-item employee selection remains future work.
+- Windows Credential Manager integration reads existing `wincred://...` targets only; the app cannot create or update secrets.
+- Artifact reveal-in-folder is implemented for BOSS-owned artifact paths, but rich preview/inspection and external delivery are not.
+- Windows packaging artifacts are unsigned. Code signing, auto-update, publishing, and real installer installation E2E are not implemented, so current artifacts are not a formal signed release.
+- The current refactor working tree is intentionally uncommitted; review the complete diff before creating a commit or PR.

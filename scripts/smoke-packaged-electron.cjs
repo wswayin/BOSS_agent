@@ -15,8 +15,7 @@ main().catch((error) => {
 
 async function main() {
   if (process.platform !== "win32") {
-    console.log("Packaged Electron smoke skipped: Windows packaged EXE smoke only runs on win32.");
-    return;
+    throw new Error("Packaged Electron smoke requires a Windows runner; refusing to report a skipped release gate as success.");
   }
 
   if (!existsSync(packagedExe)) {

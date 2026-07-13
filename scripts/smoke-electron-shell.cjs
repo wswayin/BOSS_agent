@@ -14,8 +14,7 @@ app.on("window-all-closed", (event) => {
 
 main().catch((error) => {
   console.error(error);
-  app.quit();
-  process.exitCode = 1;
+  app.exit(1);
 });
 
 async function main() {
@@ -36,8 +35,8 @@ async function main() {
     }
   });
   const rendererMessages = [];
-  window.webContents.on("console-message", (_event, level, message) => {
-    rendererMessages.push({ level, message });
+  window.webContents.on("console-message", (event) => {
+    rendererMessages.push(normalizeConsoleMessage(event));
   });
 
   try {
@@ -48,9 +47,9 @@ async function main() {
     console.log("Electron shell smoke: checking desktop state.");
     const initial = await readPageState(window);
     const initialText = initial.text.toLowerCase();
-    const initialHasNewProject = initialText.includes("new project") || initial.text.includes("新项目");
-    const initialHasPrompt = initial.text.includes("BOSS_agent") && (initial.text.includes("构建什么") || initialText.includes("what should we build"));
-    if (!initialHasNewProject || !initialHasPrompt) {
+    const initialHasNewTask = initialText.includes("new task") || initial.text.includes("新任务");
+    const initialHasPrompt = initial.text.includes("接下来要完成什么") || initialText.includes("what should we accomplish next");
+    if (!initialHasNewTask || !initialHasPrompt) {
       console.log(
         JSON.stringify(
           {
@@ -64,9 +63,12 @@ async function main() {
       );
     }
     assert(initial.title === "BOSS Agent", "Electron shell should load the renderer title.");
-    assert(initialHasNewProject, "Electron shell should render the new project entry.");
+    assert(initialHasNewTask, "Electron shell should render the new task entry.");
     assert(initialHasPrompt, "Electron shell should render the new conversation prompt.");
-    assert(initial.text.includes("BOSS_agent"), "Electron shell should render the project context.");
+    assert(initial.text.includes("只读预览") || initialText.includes("read-only preview"), "Renderer without preload should identify itself as read-only preview.");
+    assert(initial.runCommandDisabled, "Renderer without preload should disable task submission.");
+    assert(initial.approvalCardCount === 0, "Read-only preview should not invent approvals.");
+    assert(initial.artifactRowCount === 0, "Read-only preview should not invent artifacts.");
     assert(initial.conversationRowCount === 0, "Electron shell should not render seeded fake conversation rows.");
     assert(!initial.overflowX, "Desktop renderer should not have horizontal overflow.");
 
@@ -82,9 +84,10 @@ async function main() {
     );
     await waitForPaint();
     const chinese = await readPageState(window);
-    assert(chinese.text.includes("新项目"), "Chinese locale should render the new project label.");
-    assert(chinese.text.includes("员工图"), "Chinese locale should render the employee graph entry.");
-    assert(chinese.text.includes("插件库"), "Chinese locale should render the plugin library entry.");
+    assert(chinese.text.includes("新任务"), "Chinese locale should render the new task label.");
+    assert(chinese.text.includes("团队"), "Chinese locale should render the team entry.");
+    assert(chinese.text.includes("集成"), "Chinese locale should render the integrations entry.");
+    assert(chinese.text.includes("活动"), "Chinese locale should render the activity entry.");
     await capture(window, resolve(screenshotsDir, "electron-shell-electron-zh.png"));
 
     await withTimeout(
@@ -108,8 +111,9 @@ async function main() {
     const settings = await readPageState(window);
     assert(settings.settingsVisible, "Settings entry should open the settings workspace.");
     assert(settings.text.includes("General"), "Settings workspace should render general settings.");
-    assert(settings.text.includes("Employees and models"), "Settings workspace should render employee settings.");
-    assert(settings.text.includes("Model providers and plugins"), "Settings workspace should render provider settings.");
+    assert(settings.text.includes("Data source"), "Settings workspace should render the data-source state.");
+    assert(settings.text.includes("Open team"), "Settings workspace should link to team configuration.");
+    assert(settings.text.includes("Open integrations"), "Settings workspace should link to integrations.");
     await capture(window, resolve(screenshotsDir, "electron-shell-electron-settings.png"));
     await withTimeout(
       window.webContents.executeJavaScript(`
@@ -124,13 +128,7 @@ async function main() {
     await withTimeout(
       window.webContents.executeJavaScript(`
         (() => {
-          const input = document.querySelector('[data-testid="command-input"]');
-          const run = document.querySelector('[data-testid="run-command"]');
           const provider = document.querySelector('[data-testid="panel-provider"]');
-          const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
-          setValue.call(input, "Verify Electron shell interaction from smoke test.");
-          input.dispatchEvent(new Event("input", { bubbles: true }));
-          run.click();
           provider.click();
         })();
       `),
@@ -142,8 +140,8 @@ async function main() {
     const interaction = await readPageState(window);
     const interactionText = interaction.text.toLowerCase();
     assert(
-      interactionText.includes("openai-compatible gateway"),
-      "Provider panel should be visible after plugin-library click."
+      interactionText.includes("declared only") && interactionText.includes("model providers"),
+      "Integrations should distinguish implemented providers from declared-only capabilities."
     );
     assert(!interaction.overflowX, "Provider interaction state should not have horizontal overflow.");
     await capture(window, resolve(screenshotsDir, "electron-shell-electron-interaction.png"));
@@ -162,7 +160,7 @@ async function main() {
     const mobile = await readPageState(window);
     const mobileText = mobile.text.toLowerCase();
     assert(mobile.runCommandVisible, "Mobile renderer should keep the Run control visible.");
-    assert(mobileText.includes("new project") || mobile.text.includes("新项目"), "Mobile renderer should keep the new project entry visible.");
+    assert(mobileText.includes("new task") || mobile.text.includes("新任务"), "Narrow renderer should keep the new task entry visible.");
     assert(!mobile.overflowX, "Mobile renderer should not have horizontal overflow.");
     await capture(window, resolve(screenshotsDir, "electron-shell-electron-mobile.png"));
 
@@ -196,8 +194,8 @@ async function verifyProviderConfigurationPanel(preloadPath, rendererMessages) {
     }
   });
 
-  providerWindow.webContents.on("console-message", (_event, level, message) => {
-    rendererMessages.push({ level, message });
+  providerWindow.webContents.on("console-message", (event) => {
+    rendererMessages.push(normalizeConsoleMessage(event));
   });
 
   try {
@@ -307,8 +305,8 @@ async function verifyEmployeeManagement(preloadPath, rendererMessages) {
     }
   });
 
-  employeeWindow.webContents.on("console-message", (_event, level, message) => {
-    rendererMessages.push({ level, message });
+  employeeWindow.webContents.on("console-message", (event) => {
+    rendererMessages.push(normalizeConsoleMessage(event));
   });
 
   try {
@@ -396,6 +394,26 @@ async function verifyEmployeeManagement(preloadPath, rendererMessages) {
     assert(afterCreateEmployees.includes("HR Draft UI Smoke"), "HR route should create a draft employee entry.");
     const afterCreate = await readPageState(employeeWindow);
     assert(afterCreate.text.includes("HR Draft UI Smoke"), "Created HR draft should be visible in Employee Area.");
+    assert(afterCreate.text.includes("HR draft awaiting Boss decision"), "HR draft should expose a real Boss decision state.");
+
+    await withTimeout(
+      employeeWindow.webContents.executeJavaScript(`
+        (() => {
+          const row = Array.from(document.querySelectorAll('.employee-row')).find((node) => node.textContent?.includes('HR Draft UI Smoke'));
+          const approve = Array.from(row?.querySelectorAll('button') ?? []).find((button) => button.textContent?.includes('Approve and activate'));
+          approve?.click();
+        })();
+      `),
+      5_000,
+      "HR draft approval timed out."
+    );
+    await waitForPaint();
+    const approvedDraft = await readPageState(employeeWindow);
+    assert(
+      !approvedDraft.text.includes("HR draft awaiting Boss decision"),
+      "Boss approval should remove the HR draft pending state."
+    );
+    await capture(employeeWindow, resolve(screenshotsDir, "electron-shell-electron-team.png"));
     assert(!afterCreate.overflowX, "Employee management renderer should not have horizontal overflow.");
   } finally {
     employeeWindow.close();
@@ -415,8 +433,8 @@ async function verifyPersistedWorkspaceScreens(preloadPath, rendererMessages) {
     }
   });
 
-  workspaceWindow.webContents.on("console-message", (_event, level, message) => {
-    rendererMessages.push({ level, message });
+  workspaceWindow.webContents.on("console-message", (event) => {
+    rendererMessages.push(normalizeConsoleMessage(event));
   });
 
   try {
@@ -432,7 +450,7 @@ async function verifyPersistedWorkspaceScreens(preloadPath, rendererMessages) {
     );
     await waitForPaint();
     const chineseOrganizationText = await readTestIdText(workspaceWindow, "workspace-organization-panel");
-    assert(chineseOrganizationText.includes("组织图"), "Chinese organization view should render the org chart screen.");
+    assert(chineseOrganizationText.includes("组织与员工"), "Chinese organization view should render the organization and employee screen.");
     assert(
       chineseOrganizationText.includes("Boss -> CEO -> 产品经理 / 开发 / QA & 交付 / HR"),
       "Chinese organization view should localize the company structure."
@@ -449,6 +467,55 @@ async function verifyPersistedWorkspaceScreens(preloadPath, rendererMessages) {
 
     await withTimeout(
       workspaceWindow.webContents.executeJavaScript(`
+        (() => {
+          const search = document.querySelector('#task-history-search');
+          const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+          setValue.call(search, 'Older persisted');
+          search.dispatchEvent(new Event('input', { bubbles: true }));
+        })();
+      `),
+      5_000,
+      "Task history search timed out."
+    );
+    await waitForPaint();
+    const filteredHistory = await readPageState(workspaceWindow);
+    assert(filteredHistory.conversationRowCount === 1, "History search should filter real persisted task rows.");
+    await withTimeout(
+      workspaceWindow.webContents.executeJavaScript(`
+        document.querySelector('[data-testid="conversation-task_mock_older"]').click();
+      `),
+      5_000,
+      "Exact history task selection timed out."
+    );
+    await waitForPaint();
+    const olderTask = await readPageState(workspaceWindow);
+    assert(olderTask.text.includes("Older persisted task detail"), "History row should load its own task-run detail.");
+    await capture(workspaceWindow, resolve(screenshotsDir, "electron-shell-electron-task-workbench.png"));
+
+    await withTimeout(
+      workspaceWindow.webContents.executeJavaScript(`
+        (() => {
+          const search = document.querySelector('#task-history-search');
+          const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+          setValue.call(search, '');
+          search.dispatchEvent(new Event('input', { bubbles: true }));
+        })();
+      `),
+      5_000,
+      "Clear task history search timed out."
+    );
+    await waitForPaint();
+    await withTimeout(
+      workspaceWindow.webContents.executeJavaScript(`
+        document.querySelector('[data-testid="conversation-task_mock_history"]')?.click();
+      `),
+      5_000,
+      "Return to pending task timed out."
+    );
+    await waitForPaint();
+
+    await withTimeout(
+      workspaceWindow.webContents.executeJavaScript(`
         document.querySelector('[data-testid="home-nav-schedule"]').click();
       `),
       5_000,
@@ -457,6 +524,9 @@ async function verifyPersistedWorkspaceScreens(preloadPath, rendererMessages) {
     await waitForPaint();
     const history = await readPageState(workspaceWindow);
     const historyText = history.text.toLowerCase();
+    if (!historyText.includes("task history")) {
+      console.log(JSON.stringify({ historyText: history.text.slice(0, 1200), rendererMessages }, null, 2));
+    }
     assert(historyText.includes("task history"), "History view should render the task history screen.");
     assert(history.text.includes("Persisted screen smoke"), "History view should list persisted task-run summaries.");
     assert(historyText.includes("approval review"), "History view should render the approval review section.");
@@ -464,10 +534,86 @@ async function verifyPersistedWorkspaceScreens(preloadPath, rendererMessages) {
 
     const delivery = await readPageState(workspaceWindow);
     const deliveryText = delivery.text.toLowerCase();
-    assert(deliveryText.includes("artifact delivery"), "Delivery view should render artifact delivery.");
+    assert(deliveryText.includes("real artifacts"), "Delivery view should render real artifact delivery state.");
     assert(delivery.text.includes("Smoke delivery note"), "Delivery view should render persisted artifact refs.");
     assert(!delivery.overflowX, "Persisted workspace screens should not have horizontal overflow.");
     await capture(workspaceWindow, resolve(screenshotsDir, "electron-shell-electron-workspace-screens.png"));
+
+    await withTimeout(
+      workspaceWindow.webContents.executeJavaScript(`
+        document.querySelector('.approval-row button:not(.danger)')?.click();
+      `),
+      5_000,
+      "Task approval resolution timed out."
+    );
+    await waitForPaint();
+    const resolvedApproval = await readPageState(workspaceWindow);
+    assert(resolvedApproval.text.includes("No pending approvals"), "Approval action should update the mock persisted snapshot.");
+
+    await withTimeout(
+      workspaceWindow.webContents.executeJavaScript(`
+        document.querySelector('[data-testid="panel-provider"]').click();
+      `),
+      5_000,
+      "Open integrations before task submission timed out."
+    );
+    await waitForPaint();
+    await withTimeout(
+      workspaceWindow.webContents.executeJavaScript(`
+        (() => {
+          document.querySelector('[data-testid="provider-settings-config"]').click();
+          window.setTimeout(() => {
+            const enabled = document.querySelector('[data-testid="provider-enabled"]');
+            const envName = document.querySelector('[data-testid="provider-env-name"]');
+            const setInputValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+            if (!enabled.checked) enabled.click();
+            setInputValue.call(envName, 'SMOKE_PROVIDER_KEY');
+            envName.dispatchEvent(new Event('input', { bubbles: true }));
+            window.setTimeout(() => document.querySelector('[data-testid="save-provider"]')?.click(), 0);
+          }, 0);
+        })();
+      `),
+      5_000,
+      "Prepare runnable provider before task submission timed out."
+    );
+    await waitForPaint();
+    await withTimeout(
+      workspaceWindow.webContents.executeJavaScript(`
+        document.querySelector('[data-testid="provider-settings-runtime"]').click();
+      `),
+      5_000,
+      "Open runtime settings before task submission timed out."
+    );
+    await waitForPaint();
+    await withTimeout(
+      workspaceWindow.webContents.executeJavaScript(`
+        document.querySelector('[data-testid="toggle-live-execution"]')?.click();
+      `),
+      5_000,
+      "Enable session execution before task submission timed out."
+    );
+    await waitForPaint();
+
+    await withTimeout(
+      workspaceWindow.webContents.executeJavaScript(`
+        (() => {
+          document.querySelector('[data-testid="home-nav-new"]').click();
+          window.setTimeout(() => {
+            const input = document.querySelector('[data-testid="command-input"]');
+            const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+            setValue.call(input, 'Submitted task state smoke');
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            window.setTimeout(() => document.querySelector('[data-testid="run-command"]')?.click(), 0);
+          }, 0);
+        })();
+      `),
+      5_000,
+      "Task submission state smoke timed out."
+    );
+    await waitForPaint();
+    const submittedTask = await readPageState(workspaceWindow);
+    assert(submittedTask.text.includes("Submitted task state smoke"), "Task submission should render the returned task state.");
+    assert(submittedTask.conversationRowCount >= 3, "Task submission should add a real history row in the mock snapshot.");
   } finally {
     workspaceWindow.close();
   }
@@ -500,6 +646,9 @@ async function readPageState(window) {
         conversationRowCount: document.querySelectorAll('.conversation-row').length,
         settingsVisible: Boolean(document.querySelector('[data-testid="workspace-settings"]')),
         runCommandVisible: Boolean(document.querySelector('[data-testid="run-command"]')?.offsetParent),
+        runCommandDisabled: Boolean(document.querySelector('[data-testid="run-command"]')?.disabled),
+        approvalCardCount: document.querySelectorAll('.approval-row').length,
+        artifactRowCount: document.querySelectorAll('.artifact-list article').length,
         overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
         width: document.documentElement.clientWidth,
         height: document.documentElement.clientHeight
@@ -584,6 +733,19 @@ function assert(condition, message) {
   }
 }
 
+function normalizeConsoleMessage(details) {
+  if (details && typeof details === "object") {
+    return {
+      level: details.level,
+      message: details.message,
+      sourceId: details.sourceId,
+      lineNumber: details.lineNumber
+    };
+  }
+
+  return { level: undefined, message: String(details ?? "") };
+}
+
 function createProviderPreloadSource() {
   return `
     const { contextBridge } = require("electron");
@@ -591,6 +753,7 @@ function createProviderPreloadSource() {
     let snapshot = {
       registryDbPath: "mock/registry.sqlite",
       taskRunDbPath: "mock/task-runs.sqlite",
+      projectRoot: "C:/mock/boss-agent-project",
       liveProviderExecutionEnabled: false,
       liveProviderExecutionStatus: {
         enabled: false,
@@ -703,6 +866,15 @@ function createProviderPreloadSource() {
           artifactCount: 1,
           eventCount: 4,
           updatedAt: "2026-06-28T14:30:00.000Z"
+        },
+        {
+          id: "task_mock_older",
+          title: "Older persisted task",
+          status: "completed",
+          pendingApproval: false,
+          artifactCount: 0,
+          eventCount: 2,
+          updatedAt: "2026-06-27T12:00:00.000Z"
         }
       ],
       activeTaskRun: {
@@ -813,9 +985,52 @@ function createProviderPreloadSource() {
       }
     };
 
+    const pendingTaskRun = snapshot.activeTaskRun;
+
     contextBridge.exposeInMainWorld("bossDesktop", {
       getRuntimeInfo: async () => ({ platform: "win32", appVersion: "0.1.0", packaged: false }),
       getWorkspaceSnapshot: async () => snapshot,
+      getTaskRun: async (taskRunId) => {
+        if (taskRunId === "task_mock_older") {
+          snapshot = {
+            ...snapshot,
+            activeTaskRun: {
+              id: "task_mock_older",
+              title: "Older persisted task detail",
+              goal: "Verify exact history selection.",
+              status: "completed",
+              stages: [
+                {
+                  id: "older-stage",
+                  title: "Completed stage",
+                  goal: "Prove the selected history row owns the detail.",
+                  workItems: [
+                    {
+                      id: "older-work",
+                      title: "Older work item",
+                      goal: "Load exact task detail.",
+                      assignedRoleId: "qa_delivery",
+                      status: "completed",
+                      acceptanceCriteria: ["Selected task title is visible"],
+                      output: "Exact history task loaded.",
+                      artifactRefs: []
+                    }
+                  ]
+                }
+              ],
+              artifactRefs: [],
+              events: [
+                { type: "task_run.started", taskRunId: "task_mock_older", title: "Older persisted task detail", timestamp: "2026-06-27T11:58:00.000Z" },
+                { type: "task_run.completed", taskRunId: "task_mock_older", artifactRefs: [], timestamp: "2026-06-27T12:00:00.000Z" }
+              ],
+              updatedAt: "2026-06-27T12:00:00.000Z"
+            }
+          };
+        } else if (taskRunId === "task_mock_history") {
+          snapshot = { ...snapshot, activeTaskRun: createPendingTaskRun() };
+        }
+        return snapshot;
+      },
       updateModelProvider: async (input) => {
         const modelProviders = snapshot.modelProviders.map((provider) =>
           provider.providerId === input.providerId
@@ -876,6 +1091,17 @@ function createProviderPreloadSource() {
         };
         return snapshot;
       },
+      approveEmployee: async (employeeId, approved) => {
+        snapshot = {
+          ...snapshot,
+          employeeProfiles: snapshot.employeeProfiles.map((employee) =>
+            employee.id === employeeId
+              ? { ...employee, status: approved ? "active" : "disabled", approvedBy: approved ? "boss" : undefined }
+              : employee
+          )
+        };
+        return snapshot;
+      },
       setLiveProviderExecution: async (input) => {
         const requestedEnabled = Boolean(input.enabled);
         if (requestedEnabled && !snapshot.liveProviderExecutionStatus.selectedProviderReady) {
@@ -890,9 +1116,55 @@ function createProviderPreloadSource() {
         };
         return snapshot;
       },
-      startTaskRun: async () => snapshot,
-      resolveTaskApproval: async () => snapshot
+      startTaskRun: async (input) => {
+        const id = "task_mock_submitted";
+        const activeTaskRun = {
+          id,
+          title: input.goal,
+          goal: input.goal,
+          status: "completed",
+          stages: [{ id: "submitted-stage", title: "Completed", goal: input.goal, workItems: [] }],
+          artifactRefs: [],
+          events: [
+            { type: "task_run.started", taskRunId: id, title: input.goal, timestamp: "2026-06-29T10:00:00.000Z" },
+            { type: "task_run.completed", taskRunId: id, artifactRefs: [], timestamp: "2026-06-29T10:01:00.000Z" }
+          ],
+          updatedAt: "2026-06-29T10:01:00.000Z"
+        };
+        snapshot = {
+          ...snapshot,
+          activeTaskRun,
+          taskRuns: [
+            { id, title: input.goal, status: "completed", pendingApproval: false, artifactCount: 0, eventCount: 2, updatedAt: activeTaskRun.updatedAt },
+            ...snapshot.taskRuns.filter((run) => run.id !== id)
+          ]
+        };
+        return snapshot;
+      },
+      resolveTaskApproval: async () => {
+        const activeTaskRun = snapshot.activeTaskRun
+          ? { ...snapshot.activeTaskRun, status: "completed", pendingApproval: undefined }
+          : snapshot.activeTaskRun;
+        snapshot = {
+          ...snapshot,
+          activeTaskRun,
+          taskRuns: snapshot.taskRuns.map((run) =>
+            run.id === activeTaskRun?.id ? { ...run, status: "completed", pendingApproval: false } : run
+          )
+        };
+        return snapshot;
+      }
     });
+
+    function createPendingTaskRun() {
+      return {
+        ...pendingTaskRun,
+        pendingApproval: pendingTaskRun.pendingApproval && { ...pendingTaskRun.pendingApproval },
+        stages: pendingTaskRun.stages.map((stage) => ({ ...stage, workItems: stage.workItems.map((item) => ({ ...item })) })),
+        artifactRefs: pendingTaskRun.artifactRefs.map((artifact) => ({ ...artifact })),
+        events: pendingTaskRun.events.map((event) => ({ ...event }))
+      };
+    }
 
     function createLiveStatus(modelProviders, sessionEnabled) {
       const enabledProviders = modelProviders.filter((provider) => provider.enabled);

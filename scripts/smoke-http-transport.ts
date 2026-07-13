@@ -40,7 +40,9 @@ const server = createServer(async (request, response) => {
   serverState.sawBearer ||= request.headers.authorization === "Bearer local-transport-secret";
   serverState.sawToolDefinition ||= Boolean(body.tools?.some((tool) => tool.function?.name === "document.write_markdown"));
   serverState.sawToolResult ||= Boolean(
-    body.messages?.some((message) => message.role === "tool" && message.tool_call_id === "http_transport_tool")
+    body.messages?.some(
+      (message) => message.role === "tool" && typeof message.tool_call_id === "string" && message.tool_call_id !== "http_transport_tool"
+    )
   );
 
   response.writeHead(200, { "content-type": "application/json" });
@@ -58,7 +60,6 @@ const server = createServer(async (request, response) => {
                   function: {
                     name: "document.write_markdown",
                     arguments: JSON.stringify({
-                      toolCallId: "http_transport_tool",
                       title: "HTTP Transport Smoke",
                       body: "Generated through FetchJsonTransport."
                     })

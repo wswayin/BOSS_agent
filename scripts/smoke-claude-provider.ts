@@ -35,7 +35,6 @@ try {
           id: "claude_tool_1",
           name: "document.write_markdown",
           input: {
-            toolCallId: "claude_tool_1",
             title: "Claude Provider Smoke",
             body: "Generated through Claude Messages adapter mapping."
           }
@@ -96,12 +95,15 @@ try {
   const secondBody = transport.requests[1].body as {
     messages?: Array<{ role?: string; content?: Array<{ type?: string; tool_use_id?: string }> }>;
   };
+  const runtimeToolCall = result.events.find((event) => event.type === "tool.requested");
+  assert(runtimeToolCall?.type === "tool.requested", "Harness should expose a runtime-owned Claude tool request.");
   assert(
     secondBody.messages?.some((message) =>
-      message.content?.some((block) => block.type === "tool_result" && block.tool_use_id === "claude_tool_1")
+      message.content?.some((block) => block.type === "tool_result" && block.tool_use_id === runtimeToolCall.toolCall.id)
     ),
-    "Second Claude request should include prior tool_result block."
+    "Second Claude request should include the prior tool_result block under the runtime-owned ID."
   );
+  assert(runtimeToolCall.toolCall.externalCallId === "claude_tool_1", "External Claude tool IDs should remain available for audit.");
 
   console.log("Claude provider adapter smoke passed.");
 } finally {

@@ -11,7 +11,7 @@ It accepts a CEO-approved `TaskRunPlan`, runs stages in order, dispatches each `
 In scope:
 
 - stage-by-stage execution
-- stage-local limited concurrency
+- ordered stage execution with sequential V1 work dispatch
 - work assignment by `assignedRoleId`
 - task board status updates
 - task-level pause on approval
@@ -20,9 +20,8 @@ In scope:
 Out of scope:
 
 - natural-language parsing, which is handled by `ceoPlanner` before orchestration
-- persistent storage
+- persistent storage implementation details
 - UI waiting loops
-- approval resume
 - real model provider selection
 
 ## Execution Flow
@@ -56,6 +55,11 @@ TaskRunPlan
 - task board items are marked completed
 - a high-risk command request pauses the task at `awaiting_approval`
 - `task_run.paused` is emitted when an AgentRun pauses for approval
+- approval resume continues the remaining work
+- the first stage is reserved for CEO-only intake/response work
+- completed upstream outputs and artifacts are handed to later work items
+
+V1 dispatch is intentionally sequential even though runtime settings retain a concurrency field. The persisted task shape has one pending-approval slot; sequential dispatch prevents multiple parallel pauses from creating unrecoverable state. A future concurrent engine must persist an approval collection plus leases and idempotency keys before re-enabling parallel dispatch.
 
 Run:
 

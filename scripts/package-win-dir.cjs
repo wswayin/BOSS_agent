@@ -160,16 +160,15 @@ function isAsarEnabled() {
 
 async function removeInsideWorkspace(target) {
   const full = resolve(target);
-  if (!isInsideRoot(full)) {
-    throw new Error(`Refusing to remove outside workspace: ${full}`);
+  if (!isInsideOutputRoot(full)) {
+    throw new Error(`Refusing to remove anything except an explicit child of the output directory: ${full}`);
   }
 
   await rm(full, { recursive: true, force: true });
 }
 
-function isInsideRoot(target) {
-  const fullRoot = resolve(root);
-  return target === fullRoot || target.startsWith(`${fullRoot}\\`) || target.startsWith(`${fullRoot}/`);
+function isInsideOutputRoot(target) {
+  return target !== outputRoot && (target.startsWith(`${outputRoot}\\`) || target.startsWith(`${outputRoot}/`));
 }
 
 async function retry(action, label, attempts = 20, delayMs = 250) {

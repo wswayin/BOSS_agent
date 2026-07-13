@@ -64,6 +64,10 @@ If the key is stored in a different variable, set `CUSTOM_OPENAI_API_KEY_ENV` to
 
 Resolvers never write secrets and smoke tests do not print secret values.
 
+The app can read existing Windows Credential Manager targets, but it cannot create or update Credential Manager secrets.
+
+Provider URL validation permits HTTPS URLs. Plain HTTP is accepted only for localhost or loopback development endpoints. Embedded credentials, query strings, and URL fragments are rejected.
+
 ## Desktop Configuration UI
 
 The Electron Provider panel can update registry-backed provider settings through `workspace:update-model-provider`.
@@ -75,6 +79,7 @@ The UI can save:
 - `defaultModel`
 - `apiKeyEnvName`
 - derived `apiKeyRef` in `env://...` form
+- current-session CEO runtime Provider selection, separate from the Provider being edited
 
 The UI does not accept raw API key values. The desktop workspace snapshot exposes only whether the configured credential reference is present. The current Provider panel writes env-var credential references; `wincred://...` references can be preserved when already present in registry data.
 

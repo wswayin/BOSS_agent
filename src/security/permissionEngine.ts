@@ -30,6 +30,14 @@ export function createDefaultPermissionEngine(): PermissionEngine {
         };
       }
 
+      if (tool.riskLevel === "blocked") {
+        return {
+          status: "deny",
+          riskLevel: tool.riskLevel,
+          reason: "Blocked-risk tools cannot be approved or executed."
+        };
+      }
+
       if (context.approvalMode === "audit") {
         return {
           status: "requires_approval",
@@ -46,7 +54,7 @@ export function createDefaultPermissionEngine(): PermissionEngine {
         };
       }
 
-      if (tool.riskLevel === "high" || tool.riskLevel === "blocked") {
+      if (tool.riskLevel === "high") {
         return {
           status: "requires_approval",
           riskLevel: tool.riskLevel,

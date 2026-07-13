@@ -51,6 +51,8 @@ BossTaskRequest
 
 The model planner uses the same model adapter boundary as employee runs, but passes no tools. A model response that requests a tool, returns non-JSON text, assigns unavailable roles, omits required fields, or fails validation is not accepted as the final plan. By default, the caller receives a deterministic fallback plan plus `modelDraftIssues` describing why the model draft was rejected.
 
+The Electron desktop explicitly sets `allowDeterministicFallback: false` for user task runs. Invalid or unavailable Provider planning therefore fails visibly instead of silently substituting an offline plan.
+
 Every accepted plan must start with a CEO-assigned work item. For formal tasks this is `stage_ceo_intake`; for greetings or lightweight conversation this is `stage_ceo_response`.
 
 ## Default Stages

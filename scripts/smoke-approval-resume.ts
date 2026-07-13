@@ -12,6 +12,7 @@ const registryPath = resolve(process.cwd(), "config/default-agents.json");
 const registry = JSON.parse(await readFile(registryPath, "utf8")) as {
   roleTemplates: RoleTemplate[];
 };
+const ceoAgent = createSystemAgent("ceo");
 const developerAgent = createSystemAgent("developer");
 
 const approveScript: ModelStep[] = [
@@ -62,9 +63,40 @@ assert(
   "Rejected AgentRun should fail with policy_denied."
 );
 
+const staleApprovalRun = await createHarness(approveScript).run(createContext("run_agent_stale_approval", "auto"));
+assert(staleApprovalRun.status === "awaiting_approval", "Policy recheck smoke should first pause for approval.");
+const revokedContext = createContext("run_agent_stale_approval", "auto");
+revokedContext.agent = {
+  ...revokedContext.agent,
+  capabilities: {
+    ...revokedContext.agent.capabilities,
+    tools: revokedContext.agent.capabilities.tools.filter((toolName) => toolName !== "command.request")
+  }
+};
+const staleApprovalResult = await createHarness(approveScript).resumeAfterApproval(
+  revokedContext,
+  staleApprovalRun.events,
+  {
+    approved: true,
+    decidedBy: "boss",
+    reason: "Approval was granted after the capability was revoked."
+  }
+);
+assert(staleApprovalResult.status === "failed", "A stale approval should fail after policy changes.");
+assert(
+  staleApprovalResult.events.some(
+    (event) => event.type === "agent_run.failed" && event.errorKind === "policy_denied"
+  ),
+  "Approval resume should re-evaluate current capabilities and policy."
+);
+assert(
+  !staleApprovalResult.events.some((event) => event.type === "tool.completed"),
+  "A tool must not run when approval is no longer valid."
+);
+
 const orchestratorPlan = createApprovalResumePlan();
 const orchestrator = new CEOOrchestrator({
-  agents: [developerAgent],
+  agents: [ceoAgent, developerAgent],
   approvalMode: "auto",
   budget: {
     maxModelTurns: 4,
@@ -146,7 +178,17 @@ function createSystemAgent(roleId: string): EmployeeAgentProfile {
 }
 
 function createRunnerFactory(script: ModelStep[]): AgentRunnerFactory {
-  return () => createHarness(script);
+  return ({ workItem }) =>
+    createHarness(
+      workItem.assignedRoleId === "ceo"
+        ? [
+            {
+              type: "final",
+              content: "CEO accepted the task and delegated verification."
+            }
+          ]
+        : script
+    );
 }
 
 function createCommandStep(toolCallId: string): ModelStep {
@@ -157,7 +199,6 @@ function createCommandStep(toolCallId: string): ModelStep {
       id: toolCallId,
       toolName: "command.request",
       arguments: {
-        toolCallId,
         command: "npm.cmd run verify"
       },
       reason: "Verification command is needed for this work item."
@@ -171,6 +212,22 @@ function createApprovalResumePlan(): TaskRunPlan {
     title: "Resume after command approval",
     goal: "Exercise task-level approval resume.",
     stages: [
+      {
+        id: "stage_ceo_intake",
+        title: "CEO Intake",
+        goal: "Accept and route the Boss request before employee dispatch.",
+        workItems: [
+          {
+            id: "wi_ceo_intake",
+            title: "Accept verification request",
+            goal: "Confirm the task and delegate verification.",
+            acceptanceCriteria: ["CEO responds before Developer execution."],
+            assignedRoleId: "ceo",
+            inputSummary: "Boss requested repository verification.",
+            artifactRefs: []
+          }
+        ]
+      },
       {
         id: "stage_resume",
         title: "Resume",

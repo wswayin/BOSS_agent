@@ -39,7 +39,6 @@ try {
                 function: {
                   name: "document.write_markdown",
                   arguments: JSON.stringify({
-                    toolCallId: "call_write_markdown",
                     title: "Model Provider Smoke",
                     body: "Generated through OpenAI-compatible adapter mapping."
                   })
@@ -97,10 +96,13 @@ try {
   const secondBody = transport.requests[1].body as {
     messages?: Array<{ role?: string; tool_call_id?: string }>;
   };
+  const runtimeToolCall = result.events.find((event) => event.type === "tool.requested");
+  assert(runtimeToolCall?.type === "tool.requested", "Harness should expose a runtime-owned tool request.");
   assert(
-    secondBody.messages?.some((message) => message.role === "tool" && message.tool_call_id === "call_write_markdown"),
-    "Second adapter request should include prior tool result."
+    secondBody.messages?.some((message) => message.role === "tool" && message.tool_call_id === runtimeToolCall.toolCall.id),
+    "Second adapter request should include the prior tool result under the runtime-owned ID."
   );
+  assert(runtimeToolCall.toolCall.externalCallId === "call_write_markdown", "External provider IDs should remain available for audit.");
 
   console.log("Model provider adapter smoke passed.");
 } finally {
