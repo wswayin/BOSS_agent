@@ -130,10 +130,7 @@ function toOpenAIToolDefinition(tool: ToolDefinition): Record<string, unknown> {
     function: {
       name: tool.name,
       description: tool.description,
-      parameters: {
-        type: "object",
-        additionalProperties: true
-      }
+      parameters: tool.inputSchema
     }
   };
 }

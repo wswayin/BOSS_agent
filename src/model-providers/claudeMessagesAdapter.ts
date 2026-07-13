@@ -127,10 +127,7 @@ function toClaudeToolDefinition(tool: ToolDefinition): Record<string, unknown> {
   return {
     name: tool.name,
     description: tool.description,
-    input_schema: {
-      type: "object",
-      additionalProperties: true
-    }
+    input_schema: tool.inputSchema
   };
 }
 

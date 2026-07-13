@@ -8,6 +8,7 @@ import type {
   TaskRunPlan,
   TaskRunResult
 } from "./events.ts";
+import { hasBlockingPlanIssues, validateTaskRunPlan } from "./ceoPlanner.ts";
 import { TaskBoard } from "./taskBoard.ts";
 
 interface WorkDispatchResult {
@@ -18,17 +19,54 @@ interface WorkDispatchResult {
 }
 
 export class CEOOrchestrator {
-  private readonly agents: Map<string, EmployeeAgentProfile>;
+  private readonly agents: Map<string, EmployeeAgentProfile[]>;
   private readonly options: CEOOrchestratorOptions;
   private readonly now: () => string;
 
   constructor(options: CEOOrchestratorOptions) {
     this.options = options;
-    this.agents = new Map(options.agents.map((agent) => [agent.roleTemplateId, agent]));
+    this.agents = new Map();
+    for (const agent of [...options.agents].sort((left, right) => left.id.localeCompare(right.id))) {
+      const candidates = this.agents.get(agent.roleTemplateId) ?? [];
+      candidates.push(agent);
+      this.agents.set(agent.roleTemplateId, candidates);
+    }
     this.now = options.now ?? (() => new Date().toISOString());
   }
 
   async runPlan(plan: TaskRunPlan): Promise<TaskRunResult> {
+    const validationIssues = validateTaskRunPlan(plan, {
+      availableRoleIds: [...this.agents.entries()]
+        .filter(([, candidates]) => candidates.some((candidate) => candidate.status === "active"))
+        .map(([roleId]) => roleId)
+    });
+    const blockingIssues = validationIssues.filter((issue) => issue.severity === "error");
+
+    if (hasBlockingPlanIssues(validationIssues)) {
+      const timestamp = this.now();
+      return {
+        taskRunId: plan.id,
+        status: "failed",
+        events: [
+          {
+            type: "task_run.started",
+            taskRunId: plan.id,
+            title: plan.title,
+            timestamp
+          },
+          {
+            type: "task_run.failed",
+            taskRunId: plan.id,
+            message: `Task plan validation failed: ${blockingIssues.map((issue) => issue.message).join("; ")}`,
+            timestamp: this.now()
+          }
+        ],
+        agentRunResults: [],
+        board: { items: [] },
+        artifactRefs: []
+      };
+    }
+
     const board = new TaskBoard(plan.stages);
     const events: TaskRunEvent[] = [
       {
@@ -86,7 +124,7 @@ export class CEOOrchestrator {
     const agentRunResults = previousResult.agentRunResults.filter((result) => result.runId !== pending.runId);
     const artifactRefs = [...previousResult.artifactRefs];
     const workItem = board.getItem(pending.workItemId)?.workItem;
-    const agent = [...this.agents.values()].find((candidate) => candidate.id === pending.agentId);
+    const agent = [...this.agents.values()].flat().find((candidate) => candidate.id === pending.agentId);
     const stage = plan.stages.find((candidate) => candidate.id === pending.stageId);
     const previousAgentRun = previousResult.agentRunResults.find((result) => result.runId === pending.runId);
 
@@ -108,12 +146,13 @@ export class CEOOrchestrator {
       };
     }
 
+    const handoff = buildWorkItemHandoff(workItem, board);
     const runner = this.options.runnerFactory({
       taskRunId: plan.id,
       stageId: pending.stageId,
       runId: pending.runId,
       agent,
-      workItem
+      workItem: handoff.workItem
     });
 
     if (!runner.resumeAfterApproval) {
@@ -138,11 +177,11 @@ export class CEOOrchestrator {
       {
         runId: pending.runId,
         agent,
-        workItem,
+        workItem: handoff.workItem,
         approvalMode: this.options.approvalMode,
         budget: this.options.budget,
-        contextSummary: buildContextSummary(plan, stage, workItem),
-        artifactRefs: []
+        contextSummary: buildContextSummary(plan, stage, handoff.workItem, handoff.artifactRefs),
+        artifactRefs: handoff.artifactRefs
       },
       previousAgentRun.events,
       decision
@@ -162,7 +201,7 @@ export class CEOOrchestrator {
 
     if (resumedAgentRun.status === "completed") {
       board.markCompleted(workItem.id, resumedAgentRun.output, resumedAgentRun.artifactRefs);
-      artifactRefs.push(...resumedAgentRun.artifactRefs);
+      appendUniqueArtifacts(artifactRefs, resumedAgentRun.artifactRefs);
       events.push({
         type: "work.completed",
         taskRunId: plan.id,
@@ -216,7 +255,7 @@ export class CEOOrchestrator {
       };
     }
 
-    const message = `Resumed agent run ended with status: ${resumedAgentRun.status}`;
+    const message = agentRunFailureMessage(resumedAgentRun, "Resumed agent run");
     board.markFailed(workItem.id, message);
     events.push({
       type: "work.failed",
@@ -277,56 +316,54 @@ export class CEOOrchestrator {
       }
 
       const stageItems = board.getStageItems(stage.id).filter((item) => item.status !== "completed");
-      for (const batch of chunk(stageItems.map((item) => item.workItem), this.options.maxConcurrentWorkItems)) {
-        const dispatchResults = await Promise.all(
-          batch.map((workItem) => this.dispatchWorkItem(plan, stage, workItem, board))
-        );
 
-        for (const dispatch of dispatchResults) {
-          events.push(...dispatch.events);
+      // V1 deliberately dispatches sequentially. A single pending-approval slot cannot
+      // represent multiple concurrent pauses without losing resumable state.
+      for (const stageItem of stageItems) {
+        const dispatch = await this.dispatchWorkItem(plan, stage, stageItem.workItem, board);
+        events.push(...dispatch.events);
 
-          if (dispatch.result) {
-            agentRunResults.push(dispatch.result);
-            artifactRefs.push(...dispatch.result.artifactRefs);
-          }
+        if (dispatch.result) {
+          agentRunResults.push(dispatch.result);
+          appendUniqueArtifacts(artifactRefs, dispatch.result.artifactRefs);
+        }
 
-          if (dispatch.pendingApproval) {
-            events.push({
-              type: "task_run.paused",
-              taskRunId: plan.id,
-              status: "awaiting_approval",
-              reason: `Work item ${dispatch.pendingApproval.workItemId} is waiting for Boss approval.`,
-              timestamp: this.now()
-            });
+        if (dispatch.pendingApproval) {
+          events.push({
+            type: "task_run.paused",
+            taskRunId: plan.id,
+            status: "awaiting_approval",
+            reason: `Work item ${dispatch.pendingApproval.workItemId} is waiting for Boss approval.`,
+            timestamp: this.now()
+          });
 
-            return {
-              taskRunId: plan.id,
-              status: "awaiting_approval",
-              events,
-              agentRunResults,
-              board: board.snapshot(),
-              artifactRefs,
-              pendingApproval: dispatch.pendingApproval
-            };
-          }
+          return {
+            taskRunId: plan.id,
+            status: "awaiting_approval",
+            events,
+            agentRunResults,
+            board: board.snapshot(),
+            artifactRefs,
+            pendingApproval: dispatch.pendingApproval
+          };
+        }
 
-          if (dispatch.failedMessage) {
-            events.push({
-              type: "task_run.failed",
-              taskRunId: plan.id,
-              message: dispatch.failedMessage,
-              timestamp: this.now()
-            });
+        if (dispatch.failedMessage) {
+          events.push({
+            type: "task_run.failed",
+            taskRunId: plan.id,
+            message: dispatch.failedMessage,
+            timestamp: this.now()
+          });
 
-            return {
-              taskRunId: plan.id,
-              status: "failed",
-              events,
-              agentRunResults,
-              board: board.snapshot(),
-              artifactRefs
-            };
-          }
+          return {
+            taskRunId: plan.id,
+            status: "failed",
+            events,
+            agentRunResults,
+            board: board.snapshot(),
+            artifactRefs
+          };
         }
       }
 
@@ -361,7 +398,7 @@ export class CEOOrchestrator {
     workItem: WorkItem,
     board: TaskBoard
   ): Promise<WorkDispatchResult> {
-    const agent = this.agents.get(workItem.assignedRoleId);
+    const agent = this.selectAgent(plan, workItem);
     const runId = stableRunId(plan.id, workItem.id);
     const events: TaskRunEvent[] = [];
 
@@ -395,22 +432,23 @@ export class CEOOrchestrator {
       timestamp: this.now()
     });
 
+    const handoff = buildWorkItemHandoff(workItem, board);
     const runner = this.options.runnerFactory({
       taskRunId: plan.id,
       stageId: stage.id,
       runId,
       agent,
-      workItem
+      workItem: handoff.workItem
     });
 
     const result = await runner.run({
       runId,
       agent,
-      workItem,
+      workItem: handoff.workItem,
       approvalMode: this.options.approvalMode,
       budget: this.options.budget,
-      contextSummary: buildContextSummary(plan, stage, workItem),
-      artifactRefs: []
+      contextSummary: buildContextSummary(plan, stage, handoff.workItem, handoff.artifactRefs),
+      artifactRefs: handoff.artifactRefs
     });
 
     if (result.status === "completed") {
@@ -453,7 +491,7 @@ export class CEOOrchestrator {
       return { events, result, pendingApproval };
     }
 
-    const message = `Agent run ended with status: ${result.status}`;
+    const message = agentRunFailureMessage(result, "Agent run");
     board.markFailed(workItem.id, message);
     events.push({
       type: "work.failed",
@@ -472,10 +510,28 @@ export class CEOOrchestrator {
       failedMessage: message
     };
   }
+
+  private selectAgent(plan: TaskRunPlan, workItem: WorkItem): EmployeeAgentProfile | undefined {
+    const candidates = (this.agents.get(workItem.assignedRoleId) ?? []).filter((candidate) => candidate.status === "active");
+    if (candidates.length === 0) {
+      return undefined;
+    }
+
+    const sameRoleWorkItems = plan.stages
+      .flatMap((stage) => stage.workItems)
+      .filter((candidate) => candidate.assignedRoleId === workItem.assignedRoleId);
+    const ordinal = sameRoleWorkItems.findIndex((candidate) => candidate.id === workItem.id);
+    return candidates[(ordinal < 0 ? 0 : ordinal) % candidates.length];
+  }
 }
 
-function buildContextSummary(plan: TaskRunPlan, stage: StagePlan, workItem: WorkItem): string {
-  return [
+function buildContextSummary(
+  plan: TaskRunPlan,
+  stage: StagePlan,
+  workItem: WorkItem,
+  artifactRefs: ArtifactRef[] = []
+): string {
+  const lines = [
     `Task: ${plan.title}`,
     `Task goal: ${plan.goal}`,
     `Stage: ${stage.title}`,
@@ -483,18 +539,56 @@ function buildContextSummary(plan: TaskRunPlan, stage: StagePlan, workItem: Work
     `Work item: ${workItem.title}`,
     `Work goal: ${workItem.goal}`,
     `Input: ${workItem.inputSummary}`
-  ].join("\n");
-}
+  ];
 
-function chunk<T>(items: T[], size: number): T[][] {
-  const chunkSize = Math.max(1, size);
-  const batches: T[][] = [];
-
-  for (let index = 0; index < items.length; index += chunkSize) {
-    batches.push(items.slice(index, index + chunkSize));
+  if (artifactRefs.length > 0) {
+    lines.push(`Available upstream artifacts: ${artifactRefs.map((artifact) => artifact.title).join("; ")}`);
   }
 
-  return batches;
+  return lines.join("\n");
+}
+
+function buildWorkItemHandoff(workItem: WorkItem, board: TaskBoard): { workItem: WorkItem; artifactRefs: ArtifactRef[] } {
+  const completedItems = board
+    .getItems()
+    .filter((item) => item.workItem.id !== workItem.id && item.status === "completed");
+  const upstreamArtifacts: ArtifactRef[] = [];
+  const outputLines: string[] = [];
+
+  for (const item of completedItems) {
+    appendUniqueArtifacts(upstreamArtifacts, item.artifactRefs);
+    if (item.output?.trim()) {
+      outputLines.push(`${item.workItem.title}: ${item.output.trim()}`);
+    }
+  }
+
+  return {
+    workItem: {
+      ...workItem,
+      inputSummary:
+        outputLines.length > 0
+          ? `${workItem.inputSummary}\n\nCompleted upstream work:\n${outputLines.join("\n")}`
+          : workItem.inputSummary
+    },
+    artifactRefs: upstreamArtifacts
+  };
+}
+
+function appendUniqueArtifacts(target: ArtifactRef[], additions: ArtifactRef[]): void {
+  const knownIds = new Set(target.map((artifact) => artifact.id));
+  for (const artifact of additions) {
+    if (!knownIds.has(artifact.id)) {
+      knownIds.add(artifact.id);
+      target.push(artifact);
+    }
+  }
+}
+
+function agentRunFailureMessage(result: AgentRunResult, prefix: string): string {
+  const failure = [...result.events].reverse().find((event) => event.type === "agent_run.failed");
+  return failure?.type === "agent_run.failed"
+    ? `${prefix} failed (${failure.errorKind}): ${failure.message}`
+    : `${prefix} ended with status: ${result.status}`;
 }
 
 function stableRunId(taskRunId: string, workItemId: string): string {

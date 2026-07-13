@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { AddressInfo } from "node:net";
@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 
 const { resolveDesktopTaskApproval, startDesktopTaskRun } = await import("../dist-electron/desktopTaskRuntime.js");
 const { createDesktopWorkspaceSnapshot } = await import("../dist-electron/desktopWorkspace.js");
+const { createDesktopWorkspaceTools } = await import("../dist-desktop-runtime/runtime/workspaceTools.js");
 
 const missingModelDbDir = await mkdtemp(join(tmpdir(), "boss-agent-desktop-missing-model-"));
 const liveDbDir = await mkdtemp(join(tmpdir(), "boss-agent-desktop-live-runtime-"));
@@ -15,6 +16,7 @@ const now = () => new Date(Date.UTC(2026, 5, 27, 13, 0, tick++)).toISOString();
 const runtimeRoot = resolve(process.cwd(), "dist-desktop-runtime");
 
 try {
+  await verifyDesktopWorkspaceTools();
   await verifyMissingModelFails();
   await verifyDesktopProviderBackedRuntime();
 
@@ -22,6 +24,35 @@ try {
 } finally {
   await rm(missingModelDbDir, { recursive: true, force: true });
   await rm(liveDbDir, { recursive: true, force: true });
+}
+
+async function verifyDesktopWorkspaceTools(): Promise<void> {
+  const artifactsDir = join(liveDbDir, "tool-artifacts");
+  const tools = createDesktopWorkspaceTools({ projectRoot: process.cwd(), artifactsDir });
+  const workspaceRead = tools.find((tool) => tool.name === "workspace.read");
+  const writeMarkdown = tools.find((tool) => tool.name === "document.write_markdown");
+  assert(workspaceRead && writeMarkdown, "Desktop runtime should register real workspace and Markdown tools.");
+
+  const readResult = await workspaceRead.execute({ path: "package.json" }, undefined as never);
+  assert(
+    typeof readResult.data?.content === "string" && readResult.data.content.includes('"boss-agent"'),
+    "Desktop workspace.read should return real project file content."
+  );
+  await assertRejects(
+    () => workspaceRead.execute({ path: "../package.json" }, undefined as never),
+    "escapes the configured project root",
+    "Desktop workspace.read should reject traversal outside projectRoot."
+  );
+
+  const markdownBody = "# Real desktop artifact\n";
+  const writeResult = await writeMarkdown.execute(
+    { title: "Desktop runtime artifact", body: markdownBody },
+    undefined as never
+  );
+  const artifactPath = writeResult.artifactRefs?.[0]?.path;
+  assert(artifactPath?.startsWith(artifactsDir), "Markdown artifacts should be written under the configured artifact directory.");
+  assert((await readFile(artifactPath, "utf8")) === markdownBody, "Markdown artifact content should be written to disk.");
+  assert(writeResult.artifactRefs?.[0]?.hash?.length === 64, "Markdown artifacts should include a SHA-256 content hash.");
 }
 
 async function verifyMissingModelFails(): Promise<void> {
@@ -43,6 +74,16 @@ async function verifyMissingModelFails(): Promise<void> {
         }),
       "Model execution is not enabled",
       "Desktop task run should fail when no model execution is enabled."
+    );
+    const failedSnapshot = createDesktopWorkspaceSnapshot({
+      dbDir: missingModelDbDir,
+      projectRoot: process.cwd(),
+      now
+    });
+    assert(failedSnapshot.activeTaskRun?.status === "failed", "Missing-model failures should persist a failed task run.");
+    assert(
+      failedSnapshot.activeTaskRun.events.some((event) => event.type === "task_run.failed"),
+      "Persisted missing-model failures should include a task_run.failed event."
     );
   } finally {
     restoreEnv("BOSS_DESKTOP_USE_LIVE_PROVIDER", previousUseLive);
@@ -85,9 +126,10 @@ async function verifyDesktopProviderBackedRuntime(): Promise<void> {
     }
 
     const requestedTools = Array.isArray(parsedBody.tools) ? parsedBody.tools : [];
+    const commandToolAvailable = requestedTools.some((tool) => JSON.stringify(tool).includes('"command.request"'));
     const alreadyHandledTool = body.includes('"role":"tool"') || body.includes("tool.completed");
     const shouldRequestCommand =
-      requestedTools.length > 0 &&
+      commandToolAvailable &&
       !alreadyHandledTool &&
       (body.includes("Request verify command") || body.includes("verify command approval"));
 
@@ -107,7 +149,6 @@ async function verifyDesktopProviderBackedRuntime(): Promise<void> {
                     function: {
                       name: "command.request",
                       arguments: JSON.stringify({
-                        toolCallId: "cmd_live_verify",
                         command: "npm.cmd run verify"
                       })
                     }
@@ -153,8 +194,25 @@ async function verifyDesktopProviderBackedRuntime(): Promise<void> {
     });
 
     assert(paused.activeTaskRun, "Started desktop task run should be visible in the workspace snapshot.");
-    assert(paused.activeTaskRun.status === "awaiting_approval", "Started desktop task run should pause for approval.");
+    assert(
+      paused.activeTaskRun.status === "awaiting_approval",
+      `Started desktop task run should pause for approval. Got ${paused.activeTaskRun.status}: ${JSON.stringify(
+        paused.activeTaskRun.events.slice(-3)
+      )}`
+    );
     assert(paused.activeTaskRun.pendingApproval?.toolCall.toolName === "command.request", "Pending approval should be command.request.");
+    assert(
+      !paused.activeTaskRun.id.startsWith("task_desktop_live_model_"),
+      "Desktop runtime should replace model-provided task ids with a main-process id."
+    );
+    const normalizedIds = paused.activeTaskRun.stages.flatMap((stage) => [
+      stage.id,
+      ...stage.workItems.map((workItem) => workItem.id)
+    ]);
+    assert(
+      normalizedIds.every((id) => /^[a-z0-9_]+$/.test(id)) && new Set(normalizedIds).size === normalizedIds.length,
+      "Desktop runtime should normalize stage/work-item ids and keep them unique."
+    );
     assert(
       paused.activeTaskRun.stages[0]?.workItems[0]?.assignedRoleId === "ceo",
       "Started desktop task run should begin with CEO intake before employee dispatch."
@@ -172,7 +230,12 @@ async function verifyDesktopProviderBackedRuntime(): Promise<void> {
     });
 
     assert(completed.activeTaskRun, "Completed desktop task run should remain visible in the workspace snapshot.");
-    assert(completed.activeTaskRun.status === "completed", "Approved desktop task run should complete.");
+    assert(
+      completed.activeTaskRun.status === "completed",
+      `Approved desktop task run should complete. Got ${completed.activeTaskRun.status}: ${JSON.stringify(
+        completed.activeTaskRun.events.slice(-4)
+      )}`
+    );
     assert(!completed.activeTaskRun.pendingApproval, "Completed desktop task run should not retain pending approval.");
     assert(
       completed.activeTaskRun.events.some((event) => event.type === "work.approval_resolved"),

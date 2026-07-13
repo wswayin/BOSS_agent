@@ -21,6 +21,7 @@ const dbPath = join(dbDir, "task-runs.sqlite");
 
 try {
   const plan = createPersistencePlan();
+  const ceoAgent = createSystemAgent("ceo");
   const developerAgent = createSystemAgent("developer");
   const script: ModelStep[] = [
     {
@@ -30,7 +31,6 @@ try {
         id: "persist_cmd_1",
         toolName: "command.request",
         arguments: {
-          toolCallId: "persist_cmd_1",
           command: "npm.cmd run verify"
         },
         reason: "Verification is needed after restart."
@@ -42,7 +42,7 @@ try {
     }
   ];
 
-  const firstOrchestrator = createOrchestrator([developerAgent], script);
+  const firstOrchestrator = createOrchestrator([ceoAgent, developerAgent], script);
   const pausedResult = await firstOrchestrator.runPlan(plan);
   assert(pausedResult.status === "awaiting_approval", "Initial run should pause for approval.");
 
@@ -57,7 +57,7 @@ try {
   assert(loadedPaused.result.pendingApproval?.toolCall.toolName === "command.request", "Loaded pending approval should be command.request.");
   assert(loadedPaused.eventCount === pausedResult.events.length, "Persisted event count should match paused result.");
 
-  const secondOrchestrator = createOrchestrator([developerAgent], script);
+  const secondOrchestrator = createOrchestrator([ceoAgent, developerAgent], script);
   const resumedResult = await secondOrchestrator.resumeAfterApproval(loadedPaused.plan, loadedPaused.result, {
     approved: true,
     decidedBy: "boss",
@@ -97,9 +97,12 @@ function createOrchestrator(agents: EmployeeAgentProfile[], script: ModelStep[])
 }
 
 function createRunnerFactory(script: ModelStep[]): AgentRunnerFactory {
-  return () =>
+  return ({ agent }) =>
     new AgentRunHarness({
-      model: new ScriptedModelAdapter("fake-persistence-model", script),
+      model: new ScriptedModelAdapter(
+        "fake-persistence-model",
+        agent.roleTemplateId === "ceo" ? [{ type: "final", content: "CEO intake completed." }] : script
+      ),
       tools: createInMemoryTools()
     });
 }
@@ -129,6 +132,22 @@ function createPersistencePlan(): TaskRunPlan {
     title: "Persist and resume approval",
     goal: "Prove a paused task can be saved to SQLite, loaded, approved, resumed, and saved again.",
     stages: [
+      {
+        id: "stage_ceo_intake",
+        title: "CEO Intake",
+        goal: "Receive the persistence request before dispatch.",
+        workItems: [
+          {
+            id: "wi_ceo_intake",
+            title: "Route persistence request",
+            goal: "Acknowledge the request before Developer work.",
+            acceptanceCriteria: ["CEO intake completes before command approval work."],
+            assignedRoleId: "ceo",
+            inputSummary: "Boss wants approval persistence verified.",
+            artifactRefs: []
+          }
+        ]
+      },
       {
         id: "stage_persist",
         title: "Persist",

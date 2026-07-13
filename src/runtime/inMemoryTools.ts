@@ -8,8 +8,17 @@ export function createInMemoryTools(): ToolDefinition[] {
       description: "Create a Markdown artifact in the current workspace.",
       riskLevel: "medium",
       requiresApproval: false,
+      inputSchema: {
+        type: "object",
+        properties: {
+          title: { type: "string", minLength: 1, maxLength: 200 },
+          body: { type: "string", minLength: 1, maxLength: 1_000_000 }
+        },
+        required: ["title", "body"],
+        additionalProperties: false
+      },
       execute: async (args) => {
-        const title = stringArg(args, "title", "Untitled Markdown");
+        const title = requiredStringArg(args, "title");
         const artifact: ArtifactRef = {
           id: stableArtifactId(title),
           kind: "markdown",
@@ -19,7 +28,7 @@ export function createInMemoryTools(): ToolDefinition[] {
         };
 
         return {
-          toolCallId: stringArg(args, "toolCallId", "tool_call"),
+          toolCallId: "runtime_managed",
           ok: true,
           summary: `Prepared Markdown artifact: ${title}`,
           artifactRefs: [artifact]
@@ -31,12 +40,18 @@ export function createInMemoryTools(): ToolDefinition[] {
       description: "Read a safe workspace path and summarize the result.",
       riskLevel: "low",
       requiresApproval: false,
+      inputSchema: {
+        type: "object",
+        properties: { path: { type: "string", minLength: 1, maxLength: 4096 } },
+        required: ["path"],
+        additionalProperties: false
+      },
       execute: async (args): Promise<ToolResult> => ({
-        toolCallId: stringArg(args, "toolCallId", "tool_call"),
+        toolCallId: "runtime_managed",
         ok: true,
-        summary: `Read workspace path: ${stringArg(args, "path", ".")}`,
+        summary: `Read workspace path: ${requiredStringArg(args, "path")}`,
         data: {
-          path: stringArg(args, "path", ".")
+          path: requiredStringArg(args, "path")
         }
       })
     },
@@ -45,18 +60,27 @@ export function createInMemoryTools(): ToolDefinition[] {
       description: "Request command execution through the permission engine.",
       riskLevel: "high",
       requiresApproval: true,
+      inputSchema: {
+        type: "object",
+        properties: { command: { type: "string", minLength: 1, maxLength: 32_000 } },
+        required: ["command"],
+        additionalProperties: false
+      },
       execute: async (args): Promise<ToolResult> => ({
-        toolCallId: stringArg(args, "toolCallId", "tool_call"),
+        toolCallId: "runtime_managed",
         ok: true,
-        summary: `Approved command request recorded without executing a real shell command: ${stringArg(args, "command", "")}`
+        summary: `Approved command request recorded without executing a real shell command: ${requiredStringArg(args, "command")}`
       })
     }
   ];
 }
 
-function stringArg(args: Record<string, unknown>, key: string, fallback: string): string {
+function requiredStringArg(args: Record<string, unknown>, key: string): string {
   const value = args[key];
-  return typeof value === "string" && value.trim().length > 0 ? value : fallback;
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new Error(`Missing required string argument: ${key}`);
+  }
+  return value;
 }
 
 function stableArtifactId(value: string): string {

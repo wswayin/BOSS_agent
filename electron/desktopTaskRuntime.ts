@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createDesktopWorkspaceSnapshot, type DesktopWorkspaceSnapshot } from "./desktopWorkspace.js";
@@ -56,7 +57,7 @@ interface RuntimeModules {
     request: Record<string, unknown>,
     options: Record<string, unknown>
   ) => Promise<RuntimePlanningResult>;
-  createInMemoryTools: () => unknown[];
+  createDesktopWorkspaceTools: (options: { projectRoot: string; artifactsDir: string }) => unknown[];
   hasBlockingPlanIssues: (issues: Array<{ severity: "error" | "warning" }>) => boolean;
 }
 
@@ -89,7 +90,18 @@ interface RuntimeTaskRunPlan {
 interface RuntimeTaskRunResult {
   taskRunId: string;
   status: string;
-  events: unknown[];
+  events: Array<Record<string, unknown>>;
+  agentRunResults: unknown[];
+  board: {
+    items: Array<{
+      stageId: string;
+      workItem: RuntimeTaskRunPlan["stages"][number]["workItems"][number] & Record<string, unknown>;
+      status: string;
+      artifactRefs: unknown[];
+    }>;
+  };
+  artifactRefs: unknown[];
+  pendingApproval?: unknown;
 }
 
 interface RuntimeEmployeeProfile {
@@ -109,6 +121,7 @@ interface RuntimePlanningResult {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 let runtimeModulesPromise: Promise<RuntimeModules> | undefined;
+const approvalResolutionsInFlight = new Set<string>();
 
 export async function startDesktopTaskRun(input: DesktopTaskRunStartInput): Promise<DesktopWorkspaceSnapshot> {
   const goal = input.goal.trim();
@@ -118,28 +131,40 @@ export async function startDesktopTaskRun(input: DesktopTaskRunStartInput): Prom
 
   const snapshot = createDesktopWorkspaceSnapshot(input);
   const runtime = await loadRuntimeModules(input.runtimeRoot);
-  const planningModel = createRequiredDesktopPlanningModel(runtime, snapshot);
-  const planningResult = await createDesktopPlanningResult(runtime, snapshot, goal, planningModel, input.now).catch((error: unknown) => {
-    throw new Error(`CEO 模型规划失败：${errorMessage(error)}`);
-  });
-
-  if (runtime.hasBlockingPlanIssues(planningResult.validationIssues)) {
-    throw new Error(
-      `CEO plan validation failed: ${planningResult.validationIssues
-        .filter((issue) => issue.severity === "error")
-        .map((issue) => issue.message)
-        .join("; ")}`
-    );
-  }
-
-  const orchestrator = createOrchestrator(runtime, snapshot, input.now);
-  const result = await orchestrator.runPlan(planningResult.plan).catch((error: unknown) => {
-    throw new Error(`员工模型执行失败：${errorMessage(error)}`);
-  });
+  const request = createDesktopTaskRequest(goal);
   const store = new runtime.SQLiteTaskRunStore({ filename: snapshot.taskRunDbPath, now: input.now });
+  let persistedPlan: RuntimeTaskRunPlan = { ...request, stages: [] };
+  let checkpoint: RuntimeTaskRunResult | undefined;
 
   try {
-    store.saveTaskRunResult(planningResult.plan, result);
+    const planningModel = createRequiredDesktopPlanningModel(runtime, snapshot);
+    const planningResult = await createDesktopPlanningResult(runtime, snapshot, request, planningModel, input.now).catch(
+      (error: unknown) => {
+        throw new Error(`CEO 模型规划失败：${errorMessage(error)}`);
+      }
+    );
+    persistedPlan = planningResult.plan;
+
+    if (runtime.hasBlockingPlanIssues(planningResult.validationIssues)) {
+      throw new Error(
+        `CEO plan validation failed: ${planningResult.validationIssues
+          .filter((issue) => issue.severity === "error")
+          .map((issue) => issue.message)
+          .join("; ")}`
+      );
+    }
+
+    checkpoint = createRunningCheckpoint(persistedPlan, input.now);
+    store.saveTaskRunResult(persistedPlan, checkpoint);
+
+    const orchestrator = createOrchestrator(runtime, snapshot, input, input.now);
+    const result = await orchestrator.runPlan(persistedPlan).catch((error: unknown) => {
+      throw new Error(`员工模型执行失败：${errorMessage(error)}`);
+    });
+    store.saveTaskRunResult(persistedPlan, result);
+  } catch (error) {
+    store.saveTaskRunResult(persistedPlan, createFailedCheckpoint(persistedPlan, checkpoint, error, input.now));
+    throw error;
   } finally {
     store.close();
   }
@@ -155,6 +180,12 @@ export async function resolveDesktopTaskApproval(input: DesktopTaskRunApprovalIn
     throw new Error("No task run is available for approval resolution.");
   }
 
+  if (approvalResolutionsInFlight.has(taskRunId)) {
+    throw new Error(`Approval resolution is already in progress for task run: ${taskRunId}`);
+  }
+
+  approvalResolutionsInFlight.add(taskRunId);
+
   const runtime = await loadRuntimeModules(input.runtimeRoot);
   const store = new runtime.SQLiteTaskRunStore({ filename: snapshot.taskRunDbPath, now: input.now });
 
@@ -164,19 +195,29 @@ export async function resolveDesktopTaskApproval(input: DesktopTaskRunApprovalIn
       throw new Error(`Task run not found: ${taskRunId}`);
     }
 
-    const orchestrator = createOrchestrator(runtime, snapshot, input.now);
-    const result = await orchestrator
-      .resumeAfterApproval(record.plan, record.result, {
-        approved: input.approved,
-        decidedBy: "boss",
-        reason: input.reason ?? (input.approved ? "Approved from desktop UI." : "Rejected from desktop UI.")
-      })
-      .catch((error: unknown) => {
-        throw new Error(`审批恢复后的模型执行失败：${errorMessage(error)}`);
-      });
-    store.saveTaskRunResult(record.plan, result);
+    if (record.result.status !== "awaiting_approval" || !record.result.pendingApproval) {
+      throw new Error(`Task run is not awaiting approval: ${taskRunId}`);
+    }
+
+    try {
+      const orchestrator = createOrchestrator(runtime, snapshot, input, input.now);
+      const result = await orchestrator
+        .resumeAfterApproval(record.plan, record.result, {
+          approved: input.approved,
+          decidedBy: "boss",
+          reason: input.reason ?? (input.approved ? "Approved from desktop UI." : "Rejected from desktop UI.")
+        })
+        .catch((error: unknown) => {
+          throw new Error(`审批恢复后的模型执行失败：${errorMessage(error)}`);
+        });
+      store.saveTaskRunResult(record.plan, result);
+    } catch (error) {
+      store.saveTaskRunResult(record.plan, createFailedCheckpoint(record.plan, record.result, error, input.now));
+      throw error;
+    }
   } finally {
     store.close();
+    approvalResolutionsInFlight.delete(taskRunId);
   }
 
   return createDesktopWorkspaceSnapshot(input);
@@ -185,6 +226,7 @@ export async function resolveDesktopTaskApproval(input: DesktopTaskRunApprovalIn
 function createOrchestrator(
   runtime: RuntimeModules,
   snapshot: DesktopWorkspaceSnapshot,
+  workspace: Pick<DesktopTaskRunStartInput, "dbDir" | "projectRoot">,
   now?: () => string
 ) {
   const activeEmployees = snapshot.employeeProfiles.filter((employee) => employee.status === "active");
@@ -208,7 +250,10 @@ function createOrchestrator(
     }) =>
       new runtime.AgentRunHarness({
         model: createRequiredDesktopEmployeeLiveModel(runtime, snapshot, agent),
-        tools: runtime.createInMemoryTools(),
+        tools: runtime.createDesktopWorkspaceTools({
+          projectRoot: workspace.projectRoot,
+          artifactsDir: path.join(workspace.dbDir, "artifacts")
+        }),
         now
       })
   });
@@ -217,25 +262,25 @@ function createOrchestrator(
 async function createDesktopPlanningResult(
   runtime: RuntimeModules,
   snapshot: DesktopWorkspaceSnapshot,
-  goal: string,
+  request: { id: string; title: string; goal: string },
   liveModel: Record<string, unknown>,
   now?: () => string
 ): Promise<RuntimePlanningResult> {
-  const request = {
-    id: `task_${Date.now().toString(36)}_${safeId(goal).slice(0, 28)}`,
-    title: deriveTitle(goal),
-    goal
-  };
   const options = {
     availableRoleIds: [snapshot.company.ceoRoleId, ...snapshot.company.employeeRoleIds]
   };
 
-  return runtime.createCEOPlanFromBossGoalWithModel(request, {
+  const result = await runtime.createCEOPlanFromBossGoalWithModel(request, {
     ...options,
     model: liveModel,
     allowDeterministicFallback: false,
     now
   });
+
+  return {
+    ...result,
+    plan: normalizeDesktopTaskRunPlan(result.plan, request)
+  };
 }
 
 function createRequiredDesktopPlanningModel(
@@ -329,7 +374,7 @@ async function importRuntimeModules(runtimeRoot: string): Promise<RuntimeModules
     import(pathToFileURL(path.join(runtimeRoot, "orchestrator", "ceoOrchestrator.js")).href),
     import(pathToFileURL(path.join(runtimeRoot, "orchestrator", "ceoPlanner.js")).href),
     import(pathToFileURL(path.join(runtimeRoot, "runtime", "agentRunHarness.js")).href),
-    import(pathToFileURL(path.join(runtimeRoot, "runtime", "inMemoryTools.js")).href),
+    import(pathToFileURL(path.join(runtimeRoot, "runtime", "workspaceTools.js")).href),
     import(pathToFileURL(path.join(runtimeRoot, "persistence", "sqliteTaskRunStore.js")).href),
     import(pathToFileURL(path.join(runtimeRoot, "model-providers", "providerRuntime.js")).href)
   ]);
@@ -340,7 +385,7 @@ async function importRuntimeModules(runtimeRoot: string): Promise<RuntimeModules
     resolveProviderBackedModelAdapter: modelProviders.resolveProviderBackedModelAdapter,
     SQLiteTaskRunStore: persistence.SQLiteTaskRunStore,
     createCEOPlanFromBossGoalWithModel: planner.createCEOPlanFromBossGoalWithModel,
-    createInMemoryTools: tools.createInMemoryTools,
+    createDesktopWorkspaceTools: tools.createDesktopWorkspaceTools,
     hasBlockingPlanIssues: planner.hasBlockingPlanIssues
   };
 }
@@ -362,6 +407,98 @@ function deriveTitle(goal: string): string {
   }
 
   return `${normalized.slice(0, 69).trim()}...`;
+}
+
+function createDesktopTaskRequest(goal: string): { id: string; title: string; goal: string } {
+  return {
+    id: `task_${Date.now().toString(36)}_${randomUUID().slice(0, 8)}_${safeId(goal).slice(0, 24)}`,
+    title: deriveTitle(goal),
+    goal
+  };
+}
+
+function normalizeDesktopTaskRunPlan(
+  plan: RuntimeTaskRunPlan,
+  request: { id: string; title: string; goal: string }
+): RuntimeTaskRunPlan {
+  const stageIds = new Set<string>();
+  const workItemIds = new Set<string>();
+
+  return {
+    ...plan,
+    id: request.id,
+    title: normalizedOptional(plan.title) ?? request.title,
+    goal: normalizedOptional(plan.goal) ?? request.goal,
+    stages: plan.stages.map((stage, stageIndex) => ({
+      ...stage,
+      id: uniqueNormalizedId(stage.id, `stage_${stageIndex + 1}`, "stage", stageIds),
+      workItems: stage.workItems.map((workItem, workItemIndex) => ({
+        ...workItem,
+        id: uniqueNormalizedId(
+          workItem.id,
+          `wi_${stageIndex + 1}_${workItemIndex + 1}`,
+          "wi",
+          workItemIds
+        )
+      }))
+    }))
+  };
+}
+
+function uniqueNormalizedId(value: string, fallback: string, prefix: string, used: Set<string>): string {
+  const normalized = safeId(value).slice(0, 64) || fallback;
+  const base = normalized.startsWith(`${prefix}_`) ? normalized : `${prefix}_${normalized}`;
+  let candidate = base;
+  let suffix = 2;
+
+  while (used.has(candidate)) {
+    candidate = `${base}_${suffix}`;
+    suffix += 1;
+  }
+
+  used.add(candidate);
+  return candidate;
+}
+
+function createRunningCheckpoint(plan: RuntimeTaskRunPlan, now?: () => string): RuntimeTaskRunResult {
+  const timestamp = (now ?? (() => new Date().toISOString()))();
+  return {
+    taskRunId: plan.id,
+    status: "running",
+    events: [{ type: "task_run.started", taskRunId: plan.id, title: plan.title, timestamp }],
+    agentRunResults: [],
+    board: {
+      items: plan.stages.flatMap((stage) =>
+        stage.workItems.map((workItem) => ({
+          stageId: stage.id,
+          workItem: { ...workItem, artifactRefs: "artifactRefs" in workItem ? workItem.artifactRefs : [] },
+          status: "queued",
+          artifactRefs: "artifactRefs" in workItem && Array.isArray(workItem.artifactRefs) ? workItem.artifactRefs : []
+        }))
+      )
+    },
+    artifactRefs: []
+  };
+}
+
+function createFailedCheckpoint(
+  plan: RuntimeTaskRunPlan,
+  previous: RuntimeTaskRunResult | undefined,
+  error: unknown,
+  now?: () => string
+): RuntimeTaskRunResult {
+  const timestamp = (now ?? (() => new Date().toISOString()))();
+  return {
+    taskRunId: plan.id,
+    status: "failed",
+    events: [
+      ...(previous?.events ?? []),
+      { type: "task_run.failed", taskRunId: plan.id, message: errorMessage(error), timestamp }
+    ],
+    agentRunResults: previous?.agentRunResults ?? [],
+    board: previous?.board ?? createRunningCheckpoint(plan, now).board,
+    artifactRefs: previous?.artifactRefs ?? []
+  };
 }
 
 function safeId(value: string): string {

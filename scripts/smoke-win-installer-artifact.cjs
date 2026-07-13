@@ -15,8 +15,7 @@ main().catch((error) => {
 
 async function main() {
   if (process.platform !== "win32") {
-    console.log("Windows installer artifact smoke skipped: NSIS installer smoke only runs on win32.");
-    return;
+    throw new Error("Windows installer artifact smoke requires a Windows runner; refusing to report a skipped release gate as success.");
   }
 
   if (!existsSync(installerPath)) {

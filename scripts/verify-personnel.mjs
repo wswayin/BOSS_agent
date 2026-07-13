@@ -10,7 +10,7 @@ const requiredProgressSections = [
   "## Product Decisions",
   "## Architecture Snapshot",
   "## Completed",
-  "## In Progress",
+  "## Final Verification",
   "## Next Steps",
   "## Handoff Notes",
   "## Commands & Verification",

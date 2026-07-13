@@ -127,6 +127,20 @@ assert(
   "Validation should reject unavailable execution roles."
 );
 
+const mixedFirstStagePlan = structuredClone(implementationPlan.plan);
+const developerWorkItem = mixedFirstStagePlan.stages
+  .flatMap((stage) => stage.workItems)
+  .find((workItem) => workItem.assignedRoleId === "developer");
+assert(developerWorkItem, "Implementation plan should contain Developer work for mixed-stage validation.");
+mixedFirstStagePlan.stages[0].workItems.push({ ...developerWorkItem, id: "wi_illegal_concurrent_dispatch" });
+const mixedFirstStageIssues = validateTaskRunPlan(mixedFirstStagePlan);
+assert(
+  mixedFirstStageIssues.some(
+    (issue) => issue.severity === "error" && issue.message.includes("cannot dispatch non-CEO roles concurrently")
+  ),
+  "Validation should reject non-CEO work mixed into the first CEO stage."
+);
+
 const liveModelPlan = await createCEOPlanFromBossGoalWithModel(
   {
     title: "Live CEO planning smoke",

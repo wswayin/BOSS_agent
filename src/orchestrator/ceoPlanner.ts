@@ -327,6 +327,14 @@ export function validateTaskRunPlan(
     });
   }
 
+  if (Array.isArray(plan.stages) && plan.stages.length > 0 && firstStageContainsNonCEOWork(plan)) {
+    issues.push({
+      severity: "error",
+      path: "plan.stages[0].workItems",
+      message: "The first stage is reserved for CEO intake/response work and cannot dispatch non-CEO roles concurrently."
+    });
+  }
+
   plan.stages.forEach((stage, stageIndex) => {
     const stagePath = `plan.stages[${stageIndex}]`;
     requireText(stage.id, `${stagePath}.id`, issues);
@@ -674,6 +682,13 @@ function hasAssignedRole(plan: TaskRunPlan, roleId: AgentRoleId): boolean {
 function startsWithCEOWork(plan: TaskRunPlan): boolean {
   const firstStage = Array.isArray(plan.stages) ? plan.stages[0] : undefined;
   return Array.isArray(firstStage?.workItems) && firstStage.workItems[0]?.assignedRoleId === "ceo";
+}
+
+function firstStageContainsNonCEOWork(plan: TaskRunPlan): boolean {
+  const firstStage = Array.isArray(plan.stages) ? plan.stages[0] : undefined;
+  return Array.isArray(firstStage?.workItems)
+    ? firstStage.workItems.some((workItem) => workItem.assignedRoleId !== "ceo")
+    : false;
 }
 
 function createCEOPlannerModelStepInput(

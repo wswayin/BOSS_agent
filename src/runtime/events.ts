@@ -54,9 +54,11 @@ export interface AgentRunContext {
 
 export interface ToolCallRequest {
   id: string;
+  externalCallId?: string;
   toolName: string;
   arguments: Record<string, unknown>;
   reason: string;
+  riskLevel?: RiskLevel;
 }
 
 export interface ToolResult {
@@ -78,7 +80,23 @@ export interface ToolDefinition {
   description: string;
   riskLevel: RiskLevel;
   requiresApproval: boolean;
+  inputSchema: ToolInputSchema;
   execute: (args: Record<string, unknown>, context: AgentRunContext) => Promise<ToolResult>;
+}
+
+export interface ToolInputSchema {
+  type: "object";
+  properties: Record<
+    string,
+    {
+      type: "string";
+      description?: string;
+      minLength?: number;
+      maxLength?: number;
+    }
+  >;
+  required?: string[];
+  additionalProperties: boolean;
 }
 
 export type ModelStep =

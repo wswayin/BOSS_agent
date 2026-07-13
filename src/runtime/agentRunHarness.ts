@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { ArtifactRef } from "../domain/personnel.ts";
 import { createDefaultPermissionEngine, type PermissionEngine } from "../security/permissionEngine.ts";
 import type {
@@ -6,6 +7,7 @@ import type {
   AgentRunEvent,
   AgentRunResult,
   ModelAdapter,
+  ModelStep,
   ToolCallRequest,
   ToolDefinition,
   ToolResult
@@ -49,6 +51,7 @@ export class AgentRunHarness {
     previousEvents: AgentRunEvent[],
     decision: ApprovalDecision
   ): Promise<AgentRunResult> {
+    const startedAt = Date.now();
     const events = [...previousEvents];
     const pendingApproval = findLastPendingApproval(events);
 
@@ -78,12 +81,42 @@ export class AgentRunHarness {
       );
     }
 
-    const toolResult = await this.executeApprovedTool(context, pendingApproval.toolCall, events);
+    const tool = this.tools.get(pendingApproval.toolCall.toolName);
+    if (!tool) {
+      return fail(
+        context.runId,
+        "failed",
+        "tool_error",
+        `Tool is not registered: ${pendingApproval.toolCall.toolName}`,
+        events,
+        collectArtifacts(context, events),
+        this.now
+      );
+    }
+
+    const permission = this.permissionEngine.evaluate({
+      context,
+      toolCall: pendingApproval.toolCall,
+      tool
+    });
+    if (permission.status === "deny") {
+      return fail(
+        context.runId,
+        "failed",
+        "policy_denied",
+        `Approval is no longer valid: ${permission.reason}`,
+        events,
+        collectArtifacts(context, events),
+        this.now
+      );
+    }
+
+    const toolResult = await this.executeApprovedTool(context, pendingApproval.toolCall, events, startedAt);
     if (toolResult.status !== "completed") {
       return toolResult;
     }
 
-    return this.continueLoop(context, events, Date.now());
+    return this.continueLoop(context, events, startedAt);
   }
 
   private async continueLoop(
@@ -109,9 +142,43 @@ export class AgentRunHarness {
         timestamp: this.now()
       });
 
-      const step = await this.model.nextStep({ context, events, toolResults, tools: [...this.tools.values()] });
+      let step: ModelStep;
+      try {
+        step = await this.model.nextStep({
+          context,
+          events,
+          toolResults,
+          tools: [...this.tools.values()].filter((tool) => context.agent.capabilities.tools.includes(tool.name))
+        });
+      } catch (error) {
+        return fail(
+          context.runId,
+          "failed",
+          "provider_error",
+          `Model provider ${this.model.id} failed: ${errorMessage(error)}`,
+          events,
+          artifactRefs,
+          this.now
+        );
+      }
+
+      if (hasExceededRuntime(startedAt, context.budget.maxRuntimeMs)) {
+        return fail(context.runId, "budget_exceeded", "timeout", "AgentRun exceeded max runtime.", events, artifactRefs, this.now);
+      }
 
       if (step.type === "final") {
+        if (typeof step.content !== "string" || step.content.trim().length === 0) {
+          return fail(
+            context.runId,
+            "failed",
+            "schema_error",
+            "Model returned a blank final response.",
+            events,
+            artifactRefs,
+            this.now
+          );
+        }
+
         const finalArtifacts = [...artifactRefs, ...(step.artifactRefs ?? [])];
         events.push({
           type: "agent_run.completed",
@@ -151,15 +218,26 @@ export class AgentRunHarness {
         );
       }
 
+      const request: ToolCallRequest = {
+        ...step.request,
+        id: randomUUID(),
+        externalCallId: step.request.id,
+        riskLevel: tool.riskLevel
+      };
+      const inputError = validateToolInput(request.arguments, tool);
+      if (inputError) {
+        return fail(context.runId, "failed", "schema_error", inputError, events, artifactRefs, this.now);
+      }
+
       events.push({
         type: "tool.requested",
         runId: context.runId,
-        toolCall: step.request,
+        toolCall: request,
         riskLevel: tool.riskLevel,
         timestamp: this.now()
       });
 
-      const permission = this.permissionEngine.evaluate({ context, toolCall: step.request, tool });
+      const permission = this.permissionEngine.evaluate({ context, toolCall: request, tool });
       if (permission.status === "deny") {
         return fail(context.runId, "failed", "policy_denied", permission.reason, events, artifactRefs, this.now);
       }
@@ -168,7 +246,7 @@ export class AgentRunHarness {
         events.push({
           type: "approval.requested",
           runId: context.runId,
-          toolCall: step.request,
+          toolCall: request,
           riskLevel: permission.riskLevel,
           reason: permission.reason,
           timestamp: this.now()
@@ -186,11 +264,11 @@ export class AgentRunHarness {
           status: "awaiting_approval",
           events,
           artifactRefs,
-          pendingApproval: step.request
+          pendingApproval: request
         };
       }
 
-      const toolResult = await this.executeApprovedTool(context, step.request, events);
+      const toolResult = await this.executeApprovedTool(context, request, events, startedAt);
       if (!isCompletedToolExecution(toolResult)) {
         return toolResult;
       }
@@ -213,7 +291,8 @@ export class AgentRunHarness {
   private async executeApprovedTool(
     context: AgentRunContext,
     request: ToolCallRequest,
-    events: AgentRunEvent[]
+    events: AgentRunEvent[],
+    startedAt: number
   ): Promise<{ status: "completed"; result: ToolResult } | AgentRunResult> {
     const tool = this.tools.get(request.toolName);
     const artifactRefs = collectArtifacts(context, events);
@@ -243,7 +322,25 @@ export class AgentRunHarness {
       );
     }
 
-    const result = await tool.execute(request.arguments, context);
+    let rawResult: ToolResult;
+    try {
+      rawResult = await tool.execute(request.arguments, context);
+    } catch (error) {
+      return fail(
+        context.runId,
+        "failed",
+        "tool_error",
+        `Tool ${tool.name} failed: ${errorMessage(error)}`,
+        events,
+        artifactRefs,
+        this.now
+      );
+    }
+
+    const result: ToolResult = {
+      ...rawResult,
+      toolCallId: request.id
+    };
 
     events.push({
       type: "tool.completed",
@@ -260,6 +357,18 @@ export class AgentRunHarness {
         sourceToolCallId: result.toolCallId,
         timestamp: this.now()
       });
+    }
+
+    if (hasExceededRuntime(startedAt, context.budget.maxRuntimeMs)) {
+      return fail(
+        context.runId,
+        "budget_exceeded",
+        "timeout",
+        "AgentRun exceeded max runtime.",
+        events,
+        collectArtifacts(context, events),
+        this.now
+      );
     }
 
     return {
@@ -319,6 +428,57 @@ function collectToolResults(events: AgentRunEvent[]): ToolResult[] {
 
 function countModelRequests(events: AgentRunEvent[]): number {
   return events.filter((event) => event.type === "model.requested").length;
+}
+
+function hasExceededRuntime(startedAt: number, maxRuntimeMs: number): boolean {
+  return Date.now() - startedAt > maxRuntimeMs;
+}
+
+function errorMessage(error: unknown): string {
+  if (error instanceof Error && error.message.trim().length > 0) {
+    return error.message;
+  }
+
+  if (typeof error === "string" && error.trim().length > 0) {
+    return error;
+  }
+
+  return "Unknown error.";
+}
+
+function validateToolInput(args: Record<string, unknown>, tool: ToolDefinition): string | undefined {
+  const schema = tool.inputSchema;
+  const keys = Object.keys(args);
+
+  if (!schema.additionalProperties) {
+    const unknown = keys.find((key) => !schema.properties[key]);
+    if (unknown) {
+      return `Tool ${tool.name} received an unknown argument: ${unknown}`;
+    }
+  }
+
+  for (const required of schema.required ?? []) {
+    const value = args[required];
+    if (typeof value !== "string" || value.trim().length === 0) {
+      return `Tool ${tool.name} requires a non-empty string argument: ${required}`;
+    }
+  }
+
+  for (const [key, value] of Object.entries(args)) {
+    const property = schema.properties[key];
+    if (!property) continue;
+    if (typeof value !== "string") {
+      return `Tool ${tool.name} argument ${key} must be a ${property.type}.`;
+    }
+    if (property.minLength !== undefined && value.length < property.minLength) {
+      return `Tool ${tool.name} argument ${key} is shorter than ${property.minLength} character(s).`;
+    }
+    if (property.maxLength !== undefined && value.length > property.maxLength) {
+      return `Tool ${tool.name} argument ${key} exceeds ${property.maxLength} characters.`;
+    }
+  }
+
+  return undefined;
 }
 
 function findLastPendingApproval(events: AgentRunEvent[]): Extract<AgentRunEvent, { type: "approval.requested" }> | undefined {

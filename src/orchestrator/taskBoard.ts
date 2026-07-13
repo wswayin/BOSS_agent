@@ -33,6 +33,10 @@ export class TaskBoard {
     return this.items.get(workItemId);
   }
 
+  getItems(): TaskBoardItem[] {
+    return [...this.items.values()];
+  }
+
   assign(workItemId: string, agentId: string, runId: string): void {
     this.update(workItemId, {
       status: "assigned",

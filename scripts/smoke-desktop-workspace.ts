@@ -4,7 +4,9 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   createDesktopEmployee,
+  createDesktopTaskRunSnapshot,
   createDesktopWorkspaceSnapshot,
+  resolveDesktopEmployeeApproval,
   updateDesktopEmployeeModel,
   updateDesktopModelProvider
 } from "../electron/desktopWorkspace.ts";
@@ -80,6 +82,34 @@ try {
     !JSON.stringify(updatedOpenAIProvider).includes("sk-"),
     "Desktop provider snapshot should not include raw API key values."
   );
+  assertThrows(
+    () =>
+      updateDesktopModelProvider({
+        dbDir,
+        projectRoot: process.cwd(),
+        provider: {
+          providerId: "unsafe-http",
+          enabled: true,
+          baseUrl: "http://example.com/v1",
+          defaultModel: "unsafe"
+        }
+      }),
+    "Remote cleartext provider URLs should be rejected."
+  );
+  assertThrows(
+    () =>
+      updateDesktopModelProvider({
+        dbDir,
+        projectRoot: process.cwd(),
+        provider: {
+          providerId: "unsafe-scheme",
+          enabled: true,
+          baseUrl: "file:///tmp/provider",
+          defaultModel: "unsafe"
+        }
+      }),
+    "Non-HTTP provider URL schemes should be rejected."
+  );
 
   const bossEmployeeSnapshot = createDesktopEmployee({
     dbDir,
@@ -114,6 +144,44 @@ try {
   const hrDraftEmployee = hrEmployeeSnapshot.employeeProfiles.find((employee) => employee.displayName === "HR Draft Reviewer");
   assert(hrDraftEmployee?.status === "draft", "HR-created employees should remain draft proposals.");
   assert(hrDraftEmployee.approvedBy === undefined, "HR-created draft employees should not be auto-approved.");
+
+  const approvedHrSnapshot = resolveDesktopEmployeeApproval({
+    dbDir,
+    projectRoot: process.cwd(),
+    now: () => "2026-06-27T12:00:00.565Z",
+    employee: {
+      employeeId: hrDraftEmployee.id,
+      approved: true
+    }
+  });
+  const approvedHrEmployee = approvedHrSnapshot.employeeProfiles.find((employee) => employee.id === hrDraftEmployee.id);
+  assert(approvedHrEmployee?.status === "active", "Boss approval should activate an HR draft employee.");
+  assert(approvedHrEmployee.approvedBy === "boss", "Approved HR employees should record Boss approval.");
+
+  const rejectedDraftSnapshot = createDesktopEmployee({
+    dbDir,
+    projectRoot: process.cwd(),
+    now: () => "2026-06-27T12:00:00.566Z",
+    employee: {
+      displayName: "HR Rejected Reviewer",
+      roleTemplateId: "qa_delivery",
+      createdBy: "hr"
+    }
+  });
+  const rejectedDraft = rejectedDraftSnapshot.employeeProfiles.find((employee) => employee.displayName === "HR Rejected Reviewer");
+  const rejectedHrSnapshot = resolveDesktopEmployeeApproval({
+    dbDir,
+    projectRoot: process.cwd(),
+    now: () => "2026-06-27T12:00:00.567Z",
+    employee: {
+      employeeId: rejectedDraft.id,
+      approved: false
+    }
+  });
+  assert(
+    rejectedHrSnapshot.employeeProfiles.find((employee) => employee.id === rejectedDraft.id)?.status === "disabled",
+    "Boss rejection should persist the HR draft as disabled."
+  );
 
   const employeeModelSnapshot = updateDesktopEmployeeModel({
     dbDir,
@@ -228,6 +296,16 @@ try {
     secondSnapshot.taskRuns[0].title === "Desktop persistence smoke",
     "Desktop task-run summary should use the persisted plan title."
   );
+  const selectedTaskSnapshot = createDesktopTaskRunSnapshot({
+    dbDir,
+    projectRoot: process.cwd(),
+    taskRunId: "task_desktop_smoke",
+    now: () => "2026-06-27T12:00:01.100Z"
+  });
+  assert(
+    selectedTaskSnapshot.activeTaskRun?.id === "task_desktop_smoke",
+    "Desktop workspace should load a requested historical task run by id."
+  );
 
   console.log("Desktop workspace smoke passed.");
 } finally {
@@ -239,6 +317,16 @@ function assert(condition: unknown, message: string): asserts condition {
   if (!condition) {
     throw new Error(message);
   }
+}
+
+function assertThrows(action: () => unknown, message: string): void {
+  try {
+    action();
+  } catch {
+    return;
+  }
+
+  throw new Error(message);
 }
 
 function restoreEnv(name: string, previous: string | undefined): void {

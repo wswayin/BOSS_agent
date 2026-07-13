@@ -6,13 +6,16 @@ import { spawnSync } from "node:child_process";
 export interface DesktopWorkspaceOptions {
   dbDir: string;
   projectRoot: string;
+  seedRoot?: string;
   liveProviderExecutionSessionEnabled?: boolean;
+  liveProviderExecutionPreferredProviderId?: string;
   now?: () => string;
 }
 
 export interface DesktopWorkspaceSnapshot {
   registryDbPath: string;
   taskRunDbPath: string;
+  projectRoot: string;
   liveProviderExecutionEnabled: boolean;
   liveProviderExecutionStatus: DesktopLiveProviderExecutionStatus;
   company: CompanyProfile;
@@ -47,8 +50,14 @@ export interface DesktopEmployeeModelUpdate {
   modelName?: string;
 }
 
+export interface DesktopEmployeeApprovalInput {
+  employeeId: string;
+  approved: boolean;
+}
+
 export interface DesktopLiveProviderExecutionUpdate {
   enabled: boolean;
+  preferredProviderId?: string;
 }
 
 export interface DesktopLiveProviderExecutionStatus {
@@ -191,6 +200,7 @@ export interface DesktopTaskRunWorkItem {
   title: string;
   goal: string;
   assignedRoleId: string;
+  assignedAgentId?: string;
   status: string;
   acceptanceCriteria: string[];
   output?: string;
@@ -205,9 +215,11 @@ export interface DesktopPendingApproval {
   runId: string;
   toolCall: {
     id: string;
+    externalCallId?: string;
     toolName: string;
     arguments: Record<string, unknown>;
     reason: string;
+    riskLevel?: "low" | "medium" | "high" | "blocked";
   };
 }
 
@@ -267,7 +279,7 @@ export function createDesktopWorkspaceSnapshot(options: DesktopWorkspaceOptions)
 
   const registryDbPath = path.join(options.dbDir, "registry.sqlite");
   const taskRunDbPath = path.join(options.dbDir, "task-runs.sqlite");
-  const seed = readRegistrySeed(options.projectRoot);
+  const seed = readRegistrySeed(options.seedRoot ?? options.projectRoot);
   const registry = new DesktopRegistryDatabase(registryDbPath, options.now);
   const taskRuns = new DesktopTaskRunDatabase(taskRunDbPath);
 
@@ -276,10 +288,47 @@ export function createDesktopWorkspaceSnapshot(options: DesktopWorkspaceOptions)
     return buildDesktopWorkspaceSnapshot({
       registryDbPath,
       taskRunDbPath,
+      projectRoot: options.projectRoot,
       registry,
       taskRuns,
-      liveProviderExecutionSessionEnabled: options.liveProviderExecutionSessionEnabled
+      liveProviderExecutionSessionEnabled: options.liveProviderExecutionSessionEnabled,
+      liveProviderExecutionPreferredProviderId: options.liveProviderExecutionPreferredProviderId
     });
+  } finally {
+    registry.close();
+    taskRuns.close();
+  }
+}
+
+export function createDesktopTaskRunSnapshot(
+  options: DesktopWorkspaceOptions & { taskRunId: string }
+): DesktopWorkspaceSnapshot {
+  mkdirSync(options.dbDir, { recursive: true });
+
+  const registryDbPath = path.join(options.dbDir, "registry.sqlite");
+  const taskRunDbPath = path.join(options.dbDir, "task-runs.sqlite");
+  const seed = readRegistrySeed(options.seedRoot ?? options.projectRoot);
+  const registry = new DesktopRegistryDatabase(registryDbPath, options.now);
+  const taskRuns = new DesktopTaskRunDatabase(taskRunDbPath);
+
+  try {
+    registry.syncSeed(seed);
+    const snapshot = buildDesktopWorkspaceSnapshot({
+      registryDbPath,
+      taskRunDbPath,
+      projectRoot: options.projectRoot,
+      registry,
+      taskRuns,
+      liveProviderExecutionSessionEnabled: options.liveProviderExecutionSessionEnabled,
+      liveProviderExecutionPreferredProviderId: options.liveProviderExecutionPreferredProviderId,
+      selectedTaskRunId: options.taskRunId
+    });
+
+    if (!snapshot.activeTaskRun) {
+      throw new Error(`Task run not found: ${options.taskRunId}`);
+    }
+
+    return snapshot;
   } finally {
     registry.close();
     taskRuns.close();
@@ -293,7 +342,7 @@ export function updateDesktopModelProvider(
 
   const registryDbPath = path.join(options.dbDir, "registry.sqlite");
   const taskRunDbPath = path.join(options.dbDir, "task-runs.sqlite");
-  const seed = readRegistrySeed(options.projectRoot);
+  const seed = readRegistrySeed(options.seedRoot ?? options.projectRoot);
   const registry = new DesktopRegistryDatabase(registryDbPath, options.now);
   const taskRuns = new DesktopTaskRunDatabase(taskRunDbPath);
 
@@ -304,9 +353,11 @@ export function updateDesktopModelProvider(
     return buildDesktopWorkspaceSnapshot({
       registryDbPath,
       taskRunDbPath,
+      projectRoot: options.projectRoot,
       registry,
       taskRuns,
-      liveProviderExecutionSessionEnabled: options.liveProviderExecutionSessionEnabled
+      liveProviderExecutionSessionEnabled: options.liveProviderExecutionSessionEnabled,
+      liveProviderExecutionPreferredProviderId: options.liveProviderExecutionPreferredProviderId
     });
   } finally {
     registry.close();
@@ -321,7 +372,7 @@ export function createDesktopEmployee(
 
   const registryDbPath = path.join(options.dbDir, "registry.sqlite");
   const taskRunDbPath = path.join(options.dbDir, "task-runs.sqlite");
-  const seed = readRegistrySeed(options.projectRoot);
+  const seed = readRegistrySeed(options.seedRoot ?? options.projectRoot);
   const registry = new DesktopRegistryDatabase(registryDbPath, options.now);
   const taskRuns = new DesktopTaskRunDatabase(taskRunDbPath);
 
@@ -332,9 +383,11 @@ export function createDesktopEmployee(
     return buildDesktopWorkspaceSnapshot({
       registryDbPath,
       taskRunDbPath,
+      projectRoot: options.projectRoot,
       registry,
       taskRuns,
-      liveProviderExecutionSessionEnabled: options.liveProviderExecutionSessionEnabled
+      liveProviderExecutionSessionEnabled: options.liveProviderExecutionSessionEnabled,
+      liveProviderExecutionPreferredProviderId: options.liveProviderExecutionPreferredProviderId
     });
   } finally {
     registry.close();
@@ -349,7 +402,7 @@ export function updateDesktopEmployeeModel(
 
   const registryDbPath = path.join(options.dbDir, "registry.sqlite");
   const taskRunDbPath = path.join(options.dbDir, "task-runs.sqlite");
-  const seed = readRegistrySeed(options.projectRoot);
+  const seed = readRegistrySeed(options.seedRoot ?? options.projectRoot);
   const registry = new DesktopRegistryDatabase(registryDbPath, options.now);
   const taskRuns = new DesktopTaskRunDatabase(taskRunDbPath);
 
@@ -360,9 +413,41 @@ export function updateDesktopEmployeeModel(
     return buildDesktopWorkspaceSnapshot({
       registryDbPath,
       taskRunDbPath,
+      projectRoot: options.projectRoot,
       registry,
       taskRuns,
-      liveProviderExecutionSessionEnabled: options.liveProviderExecutionSessionEnabled
+      liveProviderExecutionSessionEnabled: options.liveProviderExecutionSessionEnabled,
+      liveProviderExecutionPreferredProviderId: options.liveProviderExecutionPreferredProviderId
+    });
+  } finally {
+    registry.close();
+    taskRuns.close();
+  }
+}
+
+export function resolveDesktopEmployeeApproval(
+  options: DesktopWorkspaceOptions & { employee: DesktopEmployeeApprovalInput }
+): DesktopWorkspaceSnapshot {
+  mkdirSync(options.dbDir, { recursive: true });
+
+  const registryDbPath = path.join(options.dbDir, "registry.sqlite");
+  const taskRunDbPath = path.join(options.dbDir, "task-runs.sqlite");
+  const seed = readRegistrySeed(options.seedRoot ?? options.projectRoot);
+  const registry = new DesktopRegistryDatabase(registryDbPath, options.now);
+  const taskRuns = new DesktopTaskRunDatabase(taskRunDbPath);
+
+  try {
+    registry.syncSeed(seed);
+    registry.resolveEmployeeApproval(options.employee);
+
+    return buildDesktopWorkspaceSnapshot({
+      registryDbPath,
+      taskRunDbPath,
+      projectRoot: options.projectRoot,
+      registry,
+      taskRuns,
+      liveProviderExecutionSessionEnabled: options.liveProviderExecutionSessionEnabled,
+      liveProviderExecutionPreferredProviderId: options.liveProviderExecutionPreferredProviderId
     });
   } finally {
     registry.close();
@@ -373,24 +458,29 @@ export function updateDesktopEmployeeModel(
 function buildDesktopWorkspaceSnapshot(options: {
   registryDbPath: string;
   taskRunDbPath: string;
+  projectRoot: string;
   registry: DesktopRegistryDatabase;
   taskRuns: DesktopTaskRunDatabase;
   liveProviderExecutionSessionEnabled?: boolean;
+  liveProviderExecutionPreferredProviderId?: string;
+  selectedTaskRunId?: string;
 }): DesktopWorkspaceSnapshot {
   const registrySnapshot = options.registry.loadSnapshot();
   const liveProviderExecutionStatus = createDesktopLiveProviderExecutionStatus(
     registrySnapshot.modelProviders,
-    options.liveProviderExecutionSessionEnabled
+    options.liveProviderExecutionSessionEnabled,
+    options.liveProviderExecutionPreferredProviderId
   );
 
   return {
     registryDbPath: options.registryDbPath,
     taskRunDbPath: options.taskRunDbPath,
+    projectRoot: options.projectRoot,
     liveProviderExecutionEnabled: liveProviderExecutionStatus.enabled,
     liveProviderExecutionStatus,
     ...registrySnapshot,
     taskRuns: options.taskRuns.listTaskRuns(),
-    activeTaskRun: options.taskRuns.loadActiveTaskRun()
+    activeTaskRun: options.taskRuns.loadTaskRun(options.selectedTaskRunId)
   };
 }
 
@@ -446,6 +536,7 @@ class DesktopRegistryDatabase {
     DesktopWorkspaceSnapshot,
     | "registryDbPath"
     | "taskRunDbPath"
+    | "projectRoot"
     | "liveProviderExecutionEnabled"
     | "liveProviderExecutionStatus"
     | "taskRuns"
@@ -488,12 +579,7 @@ class DesktopRegistryDatabase {
       apiKeyRef: credential.apiKeyRef
     };
 
-    if (!provider.baseUrl && existing?.baseUrl) {
-      provider.baseUrl = existing.baseUrl;
-    }
-    if (!provider.defaultModel && existing?.defaultModel) {
-      provider.defaultModel = existing.defaultModel;
-    }
+    provider.baseUrl = validateProviderBaseUrl(provider.baseUrl);
 
     this.saveModelProvider(provider);
   }
@@ -543,6 +629,27 @@ class DesktopRegistryDatabase {
       ...employeeProfile,
       modelProviderId: model.modelProviderId,
       modelName: model.modelName
+    });
+  }
+
+  resolveEmployeeApproval(input: DesktopEmployeeApprovalInput): void {
+    const employeeId = normalizedOptional(input.employeeId);
+    if (!employeeId) {
+      throw new Error("Employee id is required.");
+    }
+
+    const employeeProfile = this.loadEmployeeProfile(employeeId);
+    if (!employeeProfile) {
+      throw new Error(`Employee not found: ${employeeId}`);
+    }
+    if (employeeProfile.createdBy !== "hr" || employeeProfile.status !== "draft") {
+      throw new Error(`Employee is not an HR draft awaiting Boss approval: ${employeeId}`);
+    }
+
+    this.saveEmployeeProfile({
+      ...employeeProfile,
+      status: input.approved ? "active" : "disabled",
+      approvedBy: input.approved ? "boss" : undefined
     });
   }
 
@@ -890,7 +997,6 @@ class DesktopTaskRunDatabase {
         LEFT JOIN task_events ON task_events.task_run_id = task_runs.task_run_id
         GROUP BY task_runs.task_run_id
         ORDER BY task_runs.updated_at DESC
-        LIMIT 10
       `
       )
       .all() as unknown as TaskRunRow[];
@@ -911,7 +1017,10 @@ class DesktopTaskRunDatabase {
     });
   }
 
-  loadActiveTaskRun(): DesktopActiveTaskRun | undefined {
+  loadTaskRun(taskRunId?: string): DesktopActiveTaskRun | undefined {
+    const selector = taskRunId
+      ? "WHERE task_runs.task_run_id = ?"
+      : "ORDER BY task_runs.updated_at DESC LIMIT 1";
     const row = this.db
       .prepare(
         `
@@ -930,11 +1039,10 @@ class DesktopTaskRunDatabase {
           ) AS event_count
         FROM task_runs
         LEFT JOIN task_snapshots ON task_snapshots.task_run_id = task_runs.task_run_id
-        ORDER BY task_runs.updated_at DESC
-        LIMIT 1
+        ${selector}
       `
       )
-      .get() as ActiveTaskRunRow | undefined;
+      .get(...(taskRunId ? [taskRunId] : [])) as ActiveTaskRunRow | undefined;
 
     if (!row) {
       return undefined;
@@ -963,6 +1071,7 @@ class DesktopTaskRunDatabase {
           items: Array<{
             workItem: { id: string };
             status: string;
+            assignedAgentId?: string;
             output?: string;
             error?: string;
             artifactRefs: DesktopArtifactRef[];
@@ -994,6 +1103,7 @@ class DesktopTaskRunDatabase {
             title: workItem.title,
             goal: workItem.goal,
             assignedRoleId: workItem.assignedRoleId,
+            assignedAgentId: boardItem?.assignedAgentId,
             status: boardItem?.status ?? "queued",
             acceptanceCriteria: workItem.acceptanceCriteria,
             output: boardItem?.output,
@@ -1183,12 +1293,13 @@ function withProviderRuntimeStatus(provider: ModelProviderSetting): ModelProvide
 
 function createDesktopLiveProviderExecutionStatus(
   providers: ModelProviderSetting[],
-  liveProviderExecutionSessionEnabled = false
+  liveProviderExecutionSessionEnabled = false,
+  liveProviderExecutionPreferredProviderId?: string
 ): DesktopLiveProviderExecutionStatus {
   const environmentEnabled = isTruthyEnv(process.env.BOSS_DESKTOP_USE_LIVE_PROVIDER);
   const sessionEnabled = liveProviderExecutionSessionEnabled;
   const enabled = environmentEnabled || sessionEnabled;
-  const preferredProviderId = normalizedOptional(process.env.BOSS_DESKTOP_MODEL_PROVIDER_ID);
+  const preferredProviderId = normalizedOptional(process.env.BOSS_DESKTOP_MODEL_PROVIDER_ID) ?? normalizedOptional(liveProviderExecutionPreferredProviderId);
   const enabledProviders = providers.filter((provider) => provider.enabled);
   const readyProviders = providers.filter(isProviderReadyForLiveExecution);
   const selectedProvider = preferredProviderId
@@ -1277,6 +1388,37 @@ function providerAdapterKind(provider: ModelProviderSetting): "openai_compatible
 function normalizedOptional(value: string | undefined): string | undefined {
   const trimmed = value?.trim();
   return trimmed ? trimmed : undefined;
+}
+
+function validateProviderBaseUrl(value: string | undefined): string | undefined {
+  const normalized = normalizedOptional(value);
+  if (!normalized) {
+    return undefined;
+  }
+
+  let url: URL;
+  try {
+    url = new URL(normalized);
+  } catch {
+    throw new Error("Model provider base URL must be a valid absolute URL.");
+  }
+
+  if (url.username || url.password) {
+    throw new Error("Model provider base URL must not contain embedded credentials.");
+  }
+  if (url.search || url.hash) {
+    throw new Error("Model provider base URL must not contain a query string or fragment.");
+  }
+  if (url.protocol === "https:") {
+    return normalized.replace(/\/+$/, "");
+  }
+
+  const localHosts = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+  if (url.protocol === "http:" && localHosts.has(url.hostname.toLowerCase())) {
+    return normalized.replace(/\/+$/, "");
+  }
+
+  throw new Error("Model provider base URL must use HTTPS, or HTTP only for localhost/loopback development.");
 }
 
 function stripEnvPrefix(value: string): string {
