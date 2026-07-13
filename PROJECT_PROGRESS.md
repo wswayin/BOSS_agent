@@ -1,5 +1,13 @@
 # BOSS Agent Project Progress
 
+## 2026-07-13 v0.1.1 Release (In Progress)
+
+- Release scope: publish the completed full-project refactor from `main` as a new unsigned Windows GitHub Release without rewriting the existing `v0.1.0` tag.
+- Version updated from `0.1.0` to `0.1.1` across application metadata, lockfile metadata, and Electron shell smoke runtime metadata.
+- Release artifacts will be rebuilt from the release commit and verified through the full deterministic quality gates, Electron shell smoke, packaged-app smoke, installer artifact validation, SHA-256 generation, and release manifest generation.
+- GitHub publication remains manual. Code signing, auto-update, automated release publishing, and real installer-installation E2E remain future work.
+- Started: 2026-07-13 +08:00.
+
 ## 2026-07-13 Full-Project Refactor Audit (Complete)
 
 - Scope completed: repository-wide review and refactor across Electron IPC/security, renderer UX, orchestration/runtime, persistence, provider integration, permissions, tests, packaging, and documentation.
@@ -12,13 +20,13 @@
 - Quality gates resolved: `typecheck`, `test`, `check`, `ci`, Windows GitHub Actions, Electron runtime failure injection, workspace-tool smoke, packaged runtime smoke, safer packaging deletion guards, and fail-closed Windows release smoke behavior.
 - Visual evidence: `docs/assets/boss-agent-refactor-concept-2026-07-13.png` plus refreshed desktop, settings, Team, Task Workbench, Activity, Provider, Chinese, interaction, and mobile Electron screenshots.
 - Final verification passed: `npm.cmd run typecheck`, `npm.cmd run verify`, `npm.cmd run check`, `npm.cmd run smoke:electron-shell`, two consecutive `npm.cmd run smoke:electron-runtime` runs, `git diff --check`, and `npm.cmd run package:win:dir` including packaged Electron smoke.
-- Remaining limits are deliberate and listed in `Risks & Open Questions`; this working tree has not been committed in the current refactor pass.
+- Remaining limits are deliberate and listed in `Risks & Open Questions`; the refactor was merged through PR #1 as `957f123`.
 - Started and completed: 2026-07-13 +08:00.
 
 ## Current Status
 BOSS Agent is now a truthful Windows desktop orchestration workbench: the Boss selects a project folder, configures a runnable model Provider, sends a goal to a provider-backed CEO planner, and reviews persisted stages, actual employee assignments, approvals, outputs, and Markdown artifacts. Browser-only rendering is explicitly read-only and empty; it never fabricates operational state.
 
-- Current stage: audited V1 desktop runtime and UX complete; unsigned Windows packaging supported; public-release work remains.
+- Current stage: audited V1 desktop runtime and UX complete; unsigned Windows packaging is supported and the v0.1.1 manual GitHub Release is in progress.
 - Implemented execution boundary: read selected workspace files, write Markdown artifacts, record command proposals, and require approval according to policy. No host Shell execution or workspace patch/write is claimed.
 - Implemented governance: Boss-direct active employees, HR draft creation, Boss approve/reject, per-employee model assignment, stable multiple-employee routing within a role, and persisted exact task selection.
 - Implemented Provider boundary: OpenAI-compatible and Claude adapters, HTTPS/loopback URL validation, env/WinCred reads, current-session Provider selection and enablement, and no raw-key entry/storage.
@@ -77,7 +85,7 @@ BOSS Agent is now a truthful Windows desktop orchestration workbench: the Boss s
 - Provider-backed work-item execution uses the assigned employee's saved `modelProviderId`/`modelName` preference when constructing that employee's model adapter.
 - The Provider panel live execution toggle is session-only. It is not persisted, does not store raw keys, and can only be enabled when the selected provider is enabled, has a default model, and its configured credential reference is available.
 - Task history/timeline remain snapshot views. Team governance supports HR draft creation plus Boss approve/reject, and artifact delivery can reveal verified artifact paths in the OS folder. External delivery actions remain unimplemented.
-- Electron packaging targets an unsigned Windows unpacked app at `out/win-unpacked/BOSS Agent.exe`, an unsigned NSIS installer at `out/BOSS-Agent-Setup-0.1.0.exe`, and a release manifest at `out/release-manifest.json`; release signing, auto-update, and publishing remain future work.
+- Electron packaging targets an unsigned Windows unpacked app at `out/win-unpacked/BOSS Agent.exe`, an unsigned NSIS installer at `out/BOSS-Agent-Setup-0.1.1.exe`, and a release manifest at `out/release-manifest.json`; manual GitHub Release publication is supported while signing, auto-update, and automated publishing remain future work.
 - Electron Builder uses `app.asar` for packaged app resources and `asarUnpack` for `dist-desktop-runtime` because the desktop task runtime dynamically imports compiled backend modules.
 - Packaged EXE smoke testing must use a temporary `userData` directory and must not store or print raw provider credentials.
 - The Git repository is initialized on branch `main` with initial commit `385a128`; `.gitignore` excludes dependencies, build output, logs, and local env files while keeping `.env.example`.
@@ -349,13 +357,13 @@ BOSS Agent is now a truthful Windows desktop orchestration workbench: the Boss s
 - `npm.cmd run package:win:dir`: rebuilt `out/win-unpacked/BOSS Agent.exe`; packaged smoke passed with `packaged=true`, 5 roles, 2 Providers, `app.asar`, unpacked desktop runtime, packaged icons, and Chinese native menu labels.
 - `npm.cmd run package:win`: rebuilt the unsigned NSIS installer, blockmap, SHA-256 file, and six-artifact release manifest; installer artifact smoke passed. Current installer SHA-256: `1a26b693a5bcecdda8ed6484331def37db5ec0dcf013904372433f12fd5f140f`.
 - The Electron runtime probe was hardened to quit gracefully on success after an intermittent Windows exit-stage access violation while preserving a nonzero forced-failure exit.
-- No Git commit has been created for this refactor pass.
+- The completed refactor was merged through PR #1; v0.1.1 release preparation continues on `codex/release-v0.1.1`.
 
 ## Next Steps
 - Extend the selected-workspace toolset with reviewed patch/write and artifact inspection; host Shell remains disabled until command sandboxing, durable pre/post-tool checkpoints, idempotency, cancellation, and full command-scope approval exist.
 - Add streaming, cancellation, retry/backoff, usage accounting, immutable event storage/migrations, orphan-run leases, and structured completion evidence/QA gates.
 - Build complete Tool/Skill/MCP/Plugin install-enable-upgrade-disable-remove lifecycle and Windows Credential Manager write/update UI.
-- Add signed installer, auto-update, release publishing, and real installed-app/installer E2E on Windows CI after certificate and repository requirements are known.
+- Add signed installer, auto-update, automated release publishing, and real installed-app/installer E2E on Windows CI after certificate and repository requirements are known.
 
 ## Handoff Notes
 - Start by reading this file, then inspect `config/default-agents.json` and `src/domain/personnel.ts`.
@@ -504,5 +512,5 @@ npm.cmd run release:manifest
 - Same-role employees now use deterministic plan-ordinal round robin and the actual `assignedAgentId` is persisted/displayed. Explicit per-work-item employee selection remains future work.
 - Windows Credential Manager integration reads existing `wincred://...` targets only; the app cannot create or update secrets.
 - Artifact reveal-in-folder is implemented for BOSS-owned artifact paths, but rich preview/inspection and external delivery are not.
-- Windows packaging artifacts are unsigned. Code signing, auto-update, publishing, and real installer installation E2E are not implemented, so current artifacts are not a formal signed release.
-- The current refactor working tree is intentionally uncommitted; review the complete diff before creating a commit or PR.
+- Windows packaging artifacts are unsigned. Manual GitHub Release publication is supported, but code signing, auto-update, automated publishing, and real installer installation E2E are not implemented.
+- The full-project refactor is merged on `main`; release-only version and documentation changes are isolated on `codex/release-v0.1.1` until validation and publication complete.

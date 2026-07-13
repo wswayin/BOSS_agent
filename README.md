@@ -102,7 +102,7 @@ Boss 是用户和审批方，不是被调度的员工。
 - `command.request` 审批后只记录命令提案，不执行主机 Shell。
 - 暂无 token streaming、取消、重试、usage accounting。
 - Skills、MCP 与 Plugins 暂无完整安装、启停、升级和卸载流程。
-- 当前 Windows 产物未签名，也没有自动更新或正式发布流程。
+- 当前 Windows 产物通过 GitHub Releases 手动发布，但仍未签名且没有自动更新流程。
 
 ---
 
@@ -201,4 +201,4 @@ Boss is the user and approval authority, not a dispatched employee.
 - Approved `command.request` calls record proposals only; they do not execute a host shell.
 - Token streaming, cancellation, retry, and usage accounting are not implemented.
 - Skills, MCP servers, and Plugins do not yet have complete install/enable/upgrade/remove lifecycles.
-- Windows artifacts are unsigned; auto-update and formal publishing are not implemented.
+- Windows artifacts are published manually through GitHub Releases, but remain unsigned and do not support auto-update.

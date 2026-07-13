@@ -988,7 +988,7 @@ function createProviderPreloadSource() {
     const pendingTaskRun = snapshot.activeTaskRun;
 
     contextBridge.exposeInMainWorld("bossDesktop", {
-      getRuntimeInfo: async () => ({ platform: "win32", appVersion: "0.1.0", packaged: false }),
+      getRuntimeInfo: async () => ({ platform: "win32", appVersion: "0.1.1", packaged: false }),
       getWorkspaceSnapshot: async () => snapshot,
       getTaskRun: async (taskRunId) => {
         if (taskRunId === "task_mock_older") {
