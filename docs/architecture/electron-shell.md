@@ -59,7 +59,7 @@ Out of scope:
 - persisted live-provider enablement by default
 - executing approved host Shell commands
 - patching or writing files inside the selected project folder
-- release signing, auto-update, and installer publishing
+- release signing, auto-update, and automated installer publishing
 - executing desktop task runs without a runnable model provider
 
 ## Files
@@ -145,7 +145,7 @@ Build the unsigned Windows NSIS installer, run packaged-app plus installer-artif
 npm.cmd run package:win
 ```
 
-The installer is emitted at `out/BOSS-Agent-Setup-0.1.0.exe`, `scripts/smoke-win-installer-artifact.cjs` writes `out/BOSS-Agent-Setup-0.1.0.exe.sha256`, and `scripts/generate-release-manifest.cjs` writes `out/release-manifest.json`.
+For version 0.1.1, the installer is emitted at `out/BOSS-Agent-Setup-0.1.1.exe`, `scripts/smoke-win-installer-artifact.cjs` writes `out/BOSS-Agent-Setup-0.1.1.exe.sha256`, and `scripts/generate-release-manifest.cjs` writes `out/release-manifest.json`.
 
 On Windows, Electron Builder can intermittently fail while renaming `out/win-unpacked.tmp` to `out/win-unpacked`. The packaging wrapper handles that case for both unpacked and installer builds by finishing the unpacked fallback and, for `package:win`, building the NSIS installer from `--prepackaged out/win-unpacked`.
 
